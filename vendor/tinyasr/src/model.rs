@@ -2438,12 +2438,64 @@ impl Model {
                         h.logp += cg.finalize(h.ctx);
                     }
                 }
-                return Model::best(&hyps);
+                return self.third_digits(enc, te, lang, Model::best(&hyps));
             }
             let mut dec = Decoding::new(self, lang);
-            self.greedy(enc, te, lang, &mut dec, 0)
+            let toks = self.greedy(enc, te, lang, &mut dec, 0);
+            self.third_digits(enc, te, lang, toks)
         };
         if serial_dec { crate::par::serial(search) } else { search() }
+    }
+
+    /// TinyFlow: puts back the third of three equal digits. The decoder knows only the last tokens, so after "9 9" it
+    /// often takes the third 9 of 1999 for one already written: 199, 200 for 2000, 50,00 for 50,000. A comma with two
+    /// digits after it is always such a loss. In a short number that ends in a pair, the third digit's best score until
+    /// the next token tells: about -1 to -2.7 where it was said, below -3.5 where not (200, 55). Longer numbers
+    /// (1988, telephone numbers) do not lose digits but score alike, so they are left alone.
+    fn third_digits(&self, enc: &[f32], te: usize, lang: usize, toks: Vec<Token>) -> Vec<Token> {
+        const SAID: f32 = -2.8;
+        let piece = |t: &Token| self.pieces.get(t.id as usize).map_or("", |s| s.as_str());
+        let digit = |t: &Token| piece(t).len() == 1 && piece(t).as_bytes()[0].is_ascii_digit();
+        let ends = |i: usize| {
+            i >= 1 && digit(&toks[i]) && toks[i].id == toks[i - 1].id && !toks.get(i + 1).is_some_and(|t| digit(t) || matches!(piece(t), "," | "." | ":" | "-") && toks.get(i + 2).is_some_and(digit))
+        };
+        if !(0..toks.len()).any(ends) {
+            return toks;
+        }
+        let ep = self.joiner.enc.apply(enc, te);
+        let jd = self.joiner.enc.n();
+        let (out, ids) = &self.joiner.out[lang];
+        let mut dec = Decoding::new(self, lang);
+        let mut fixed: Vec<Token> = Vec::with_capacity(toks.len() + 1);
+        for (i, t) in toks.iter().enumerate() {
+            self.advance(&mut dec, t.id);
+            fixed.push(t.clone());
+            if !ends(i) {
+                continue;
+            }
+            let start = (0..=i).rev().take_while(|&k| digit(&toks[k]) || matches!(piece(&toks[k]), "," | "." | ":" | "-")).last().unwrap_or(i);
+            let number: String = toks[start..=i].iter().map(piece).collect();
+            let grouped = number.rsplit(',').next().is_some_and(|g| g.len() == 2) && number.contains(',');
+            if !grouped && (number.len() > 3 || !number.bytes().all(|b| b.is_ascii_digit())) {
+                continue;
+            }
+            let Some(k) = ids.iter().position(|x| *x == t.id) else { continue };
+            let until = toks.get(i + 1).map_or(te, |n| n.frame as usize + 1).min(te);
+            let mut best = (f32::MIN, t.frame);
+            for f in t.frame as usize + 1..until {
+                let h: Vec<f32> = ep[f * jd..(f + 1) * jd].iter().zip(&dec.out).map(|(e, o)| tanh(e + o)).collect();
+                let l = out.apply(&h, 1);
+                let lp = l[k] - crate::kernels::log_sum_exp(&l, l.iter().cloned().fold(f32::MIN, f32::max));
+                if lp > best.0 {
+                    best = (lp, f as u32);
+                }
+            }
+            if grouped || best.0 > SAID {
+                self.advance(&mut dec, t.id);
+                fixed.push(Token { id: t.id, frame: best.1, logp: best.0.max(SAID) });
+            }
+        }
+        fixed
     }
 
     /// Second pass + P(the speaker has finished) from the end-of-turn head (None if the file has no head): the last

@@ -14,7 +14,8 @@
 
 Changes to the vendored sources: the `crate-type` line of each `Cargo.toml`, set to `["rlib"]` (TinyFlow links
 both as ordinary Rust libraries; the C libraries they can also build are not needed), and in tinyasr the function
-`Models::try_lang` (`src/lib.rs`), added to compare recognizers on the same audio.
+`Models::try_lang` (`src/lib.rs`), added to compare recognizers on the same audio, and `Model::third_digits`
+(`src/model.rs`), added to restore a digit the decoder drops (1999 written as 199).
 
 The interface follows Emil Kowalski's published design-engineering guidance (https://github.com/emilkowalski/skills)
 for its motion and materials. Hex (https://github.com/anomalyco/hex) was studied for how a mature dictation app
