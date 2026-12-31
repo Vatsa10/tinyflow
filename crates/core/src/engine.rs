@@ -6,7 +6,11 @@
 //! Language auto-detect follows tinyasr's web demo. Recognition starts in the language used last, so words show up
 //! at once. tinylid then listens after 1, 2, 5, 10 and 20 s of speech (pauses not counted); when it is sure of
 //! another language, the recording so far is replayed into a session for that one (recognition runs far faster than
-//! real time, so this is not noticeable). At the end an unconfirmed language gets one more check on all the speech.
+//! real time, so this is not noticeable).
+//!
+//! That live language is a first guess. Meanwhile every phrase is judged by itself ([`Follower`]), and at the end the
+//! language is followed through the whole recording (`mixed`): when it changes on the way, each stretch is recognized
+//! in its own.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -14,22 +18,27 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use tinyasr::lid::Mode;
 use tinyasr::{Event, Models, Options, Session, Transcription, Word};
 
 use crate::catalog::{base, display_name, same_code};
+use crate::mixed::{self, Phrase};
 use crate::store::{read_maybe_gz, Installed, Store};
-use crate::text::{assemble, postprocess, TextOptions};
+use crate::text::{assemble, postprocess, Ellipsis, TextOptions};
 
 const SR: usize = tinyasr::SAMPLE_RATE as usize;
 
 /// tinylid runs once this much speech was heard (s); its answer counts when it is this sure.
 const LID_AT: [(f32, f32); 5] = [(1.0, 0.85), (2.0, 0.75), (5.0, 0.6), (10.0, 0.6), (20.0, 0.6)];
-/// At the end, an unsure answer still moves the language from this probability.
-const LID_MOVE: f32 = 0.4;
 /// A language tinylid already confirmed moves only on an answer this sure.
 const LID_RECONFIRM: f32 = 0.8;
-/// The recording is kept for replays at most this long (s); after that the language stays.
-const KEEP_SECS: usize = 120;
+/// The recording is kept for replays and for following the language at most this long (s); after that it stays.
+const KEEP_SECS: usize = 600;
+/// Phrases are judged in batches, once this much new audio is there (s).
+const JUDGE_SECS: usize = 8;
+/// A recognizer is tried on a phrase that sounds like its language at least this much, and at most this many are.
+const TRY_FROM: f32 = 0.15;
+const TRY_MAX: usize = 3;
 
 pub struct EngineConfig {
     /// Where model files are looked for, in order.
@@ -318,6 +327,12 @@ impl Shared {
         Ok((start, cands, detect))
     }
 
+    /// The loaded recognizer for a language and the model code to use with it.
+    fn recognizer(&self, lang: &str, hint: &[String]) -> Result<(Arc<Models>, String), String> {
+        let (inst, code) = self.resolve(lang, hint).ok_or_else(|| no_model(lang))?;
+        Ok((self.load(&inst)?, code))
+    }
+
     fn load(&self, inst: &Installed) -> Result<Arc<Models>, String> {
         let mut cache = self.cache.lock().unwrap();
         if let Some(k) = cache.iter().position(|(p, _)| *p == inst.pack) {
@@ -446,32 +461,118 @@ impl Live {
     }
 }
 
-/// tinylid's answer on the first `secs` of speech in `audio` (all of it, up to 30 s, for None).
+/// tinylid's answer on the first `secs` of speech in `audio`.
 enum Verdict {
     /// Not that much speech yet: this many samples of it.
     NotEnough(usize),
-    /// The language, its probability, and how much speech was heard (samples).
-    Lang(String, f32, usize),
+    /// The language and its probability.
+    Lang(String, f32),
     Unknown,
 }
 
-fn lid_verdict(lid: &tinyasr::lid::Model, audio: &[f32], secs: Option<f32>, cands: &[String]) -> Verdict {
+fn lid_verdict(lid: &tinyasr::lid::Model, audio: &[f32], secs: f32, cands: &[String]) -> Verdict {
     let speech = lid.speech(audio).unwrap_or_else(|| audio.to_vec());
-    let n = match secs {
-        Some(s) => {
-            let need = (s * SR as f32) as usize;
-            if speech.len() < need {
-                return Verdict::NotEnough(speech.len());
-            }
-            need
-        }
-        None => speech.len(),
-    };
+    let need = (secs * SR as f32) as usize;
+    if speech.len() < need {
+        return Verdict::NotEnough(speech.len());
+    }
     let refs: Vec<&str> = cands.iter().map(String::as_str).collect();
-    match lid.detect(&speech[..n], &refs) {
-        Some((lang, p)) => Verdict::Lang(lang, p, n),
+    match lid.detect(&speech[..need], &refs) {
+        Some((lang, p)) => Verdict::Lang(lang, p),
         None => Verdict::Unknown,
     }
+}
+
+/// Judges the phrases of a recording as it grows, and in the end follows the language through them.
+struct Follower<'a> {
+    sh: &'a Shared,
+    lid: &'a tinyasr::lid::Model,
+    cands: &'a [String],
+    phrases: Vec<Phrase>,
+    /// The recording is judged up to here (samples).
+    done: usize,
+    /// Languages (places in `cands`) phrases have been in so far.
+    seen: Vec<usize>,
+}
+
+impl Follower<'_> {
+    /// Judges the new phrases of `audio`; all but the last one, which may still go on, unless it is `over`.
+    fn listen(&mut self, audio: &[f32], over: bool) -> Result<(), String> {
+        let new = &audio[self.done..];
+        if !over && new.len() < JUDGE_SECS * SR {
+            return Ok(());
+        }
+        let speech = self.lid.speech_ranges(new).unwrap_or_else(|| vec![(0, new.len())]);
+        let mut cuts = mixed::cut(&speech, new);
+        if !over {
+            cuts.pop();
+        }
+        let from = self.done;
+        for (a, b) in cuts {
+            let phrase = self.judge(&new[a..b], from + a, from + b)?;
+            self.phrases.push(phrase);
+            self.done = from + b;
+        }
+        Ok(())
+    }
+
+    fn judge(&mut self, x: &[f32], start: usize, end: usize) -> Result<Phrase, String> {
+        let refs: Vec<&str> = self.cands.iter().map(String::as_str).collect();
+        let probs = self.lid.restrict(&self.lid.predict_parallel(x, Mode::Fast), &refs);
+        // tinylid knows plain languages, the recognizers also variants
+        let p_of = |c: &String| self.lid.languages().iter().position(|l| same_code(l, c)).or_else(|| self.lid.languages().iter().position(|l| same_code(base(l), base(c)))).map_or(0.0, |k| probs[k]);
+        let heard: Vec<f32> = self.cands.iter().map(p_of).collect();
+        let mut order: Vec<usize> = (0..heard.len()).collect();
+        order.sort_by(|&a, &b| heard[b].total_cmp(&heard[a]));
+        if !self.seen.contains(&order[0]) {
+            self.seen.push(order[0]);
+        }
+        order.retain(|k| heard[*k] >= TRY_FROM || self.seen.contains(k));
+        let (mut sure, mut text) = (vec![None; heard.len()], vec![String::new(); heard.len()]);
+        for &k in order.iter().take(TRY_MAX) {
+            let (models, code) = self.sh.recognizer(&self.cands[k], self.cands)?;
+            (text[k], sure[k]) = models.try_lang(x, &code)?;
+        }
+        Ok(Phrase { start, end, heard: heard.iter().map(|p| p.max(1e-6).ln()).collect(), sure, text })
+    }
+
+    /// The stretches of the recording and their languages, from the language it started in.
+    fn stretches(&self, current: &str) -> Vec<(usize, usize, &str)> {
+        let start = self.cands.iter().position(|c| same_code(c, current)).unwrap_or(0);
+        let path = mixed::follow(&self.phrases, start);
+        mixed::stretches(&self.phrases, &path).into_iter().map(|(a, b, k)| (a, b, self.cands[k].as_str())).collect()
+    }
+}
+
+/// Recognizes each stretch in its own language. Returns the text to insert, the raw text, and the language of most.
+fn recognize_stretches(sh: &Shared, o: &DictationOptions, cands: &[String], audio: &[f32], stretches: &[(usize, usize, &str)]) -> Result<(String, String, String), String> {
+    let phrases: Vec<&str> = o.phrases.iter().map(String::as_str).collect();
+    let between = TextOptions { trailing_space: false, ellipsis: Ellipsis::Strip, ..o.text.clone() };
+    let (mut text, mut raw) = (Vec::new(), Vec::new());
+    let mut spoken: Vec<(String, usize)> = Vec::new();
+    for (k, &(a, b, lang)) in stretches.iter().enumerate() {
+        let (models, code) = sh.recognizer(lang, cands)?;
+        let mut file = Transcription::new(&models, &code, o.beam.max(1))?;
+        if !phrases.is_empty() {
+            file.set_context_phrases(&phrases, 0.0);
+        }
+        file.push(&audio[a..b]);
+        file.finish();
+        let words: Vec<Word> = file.flatten().collect();
+        let part = assemble(&words);
+        let last = k + 1 == stretches.len();
+        let clean = postprocess(&part, &code, if last { &o.text } else { &between });
+        if !clean.is_empty() {
+            text.push(clean);
+            raw.push(part);
+        }
+        match spoken.iter_mut().find(|(l, _)| *l == code) {
+            Some((_, n)) => *n += b - a,
+            None => spoken.push((code, b - a)),
+        }
+    }
+    let lang = spoken.into_iter().max_by_key(|(_, n)| *n).map(|(l, _)| l).unwrap_or_default();
+    Ok((text.join(" "), raw.join(" "), lang))
 }
 
 fn run(sh: Arc<Shared>, o: DictationOptions, rx: Receiver<Msg>, mut sink: Sink) {
@@ -492,28 +593,11 @@ fn run_inner(sh: &Shared, o: &DictationOptions, rx: &Receiver<Msg>, sink: &mut S
     let mut confirmed = false;
     let mut lang_p: Option<f32> = None;
     let mut ending: Option<(Instant, bool)> = None; // set once the audio is over: (when, by the limit)
+    let mut follower = sh.lid.as_ref().filter(|_| detect).map(|lid| Follower { sh, lid, cands: &cands, phrases: Vec::new(), done: 0, seen: Vec::new() });
 
     loop {
-        let (inst, code) = sh.resolve(&lang, &cands).ok_or_else(|| no_model(&lang))?;
-        let models = sh.load(&inst)?;
+        let (models, code) = sh.recognizer(&lang, &cands)?;
         let phrases: Vec<&str> = o.phrases.iter().map(String::as_str).collect();
-        if let Some((since, hit_limit)) = ending {
-            // The language changed once the audio was over: nothing is live any more, so the whole recording goes
-            // through the full-context pass alone (several times faster than replaying it into a live session).
-            let mut file = Transcription::new(&models, &code, o.beam.max(1))?;
-            if !phrases.is_empty() {
-                file.set_context_phrases(&phrases, 0.0);
-            }
-            file.push(&audio);
-            file.finish();
-            let lang = file.lang().to_string();
-            let words: Vec<Word> = file.flatten().collect();
-            sink(Update::Listening { lang: lang.clone() });
-            let raw = assemble(&words);
-            let text = postprocess(&raw, &lang, &o.text);
-            sink(Update::Final(Transcript { text, raw, lang, lang_p, audio_secs: total as f32 / SR as f32, finish_ms: since.elapsed().as_millis() as u32, hit_limit }));
-            return Ok(());
-        }
         let mut sess = Session::new(&models, &code, Options { beam: o.beam.max(1), ..Options::default() })?;
         if !phrases.is_empty() {
             sess.set_context_phrases(&phrases, 0.0);
@@ -526,6 +610,20 @@ fn run_inner(sh: &Shared, o: &DictationOptions, rx: &Receiver<Msg>, sink: &mut S
 
         let switch_to = loop {
             if let Some((since, hit_limit)) = ending {
+                if let Some(f) = follower.as_mut().filter(|_| keep) {
+                    f.listen(&audio, true)?;
+                    let stretches = f.stretches(sess.lang());
+                    // one language all along, the one recognized live: that text is ready
+                    if stretches.len() > 1 || stretches.iter().any(|s| !same_code(s.2, sess.lang())) {
+                        // a single stretch in another language is the whole recording
+                        let whole = [(0, audio.len(), stretches[0].2)];
+                        let (text, raw, lang) = recognize_stretches(sh, o, &cands, &audio, if stretches.len() == 1 { &whole } else { &stretches })?;
+                        let lang_p = lang_p.filter(|_| same_code(&lang, sess.lang()));
+                        sink(Update::Listening { lang: lang.clone() });
+                        sink(Update::Final(Transcript { text, raw, lang, lang_p, audio_secs: total as f32 / SR as f32, finish_ms: since.elapsed().as_millis() as u32, hit_limit }));
+                        return Ok(());
+                    }
+                }
                 live.apply(sess.finish());
                 let raw = assemble(&live.committed);
                 let text = postprocess(&raw, sess.lang(), &o.text);
@@ -562,19 +660,22 @@ fn run_inner(sh: &Shared, o: &DictationOptions, rx: &Receiver<Msg>, sink: &mut S
                     if !keep {
                         continue;
                     }
-                    if audio.len() > KEEP_SECS * SR || step >= LID_AT.len() {
+                    if audio.len() > KEEP_SECS * SR {
                         (keep, audio) = (false, Vec::new());
                         continue;
                     }
-                    if audio.len() < next_check {
+                    if let Some(f) = &mut follower {
+                        f.listen(&audio, false)?;
+                    }
+                    if step >= LID_AT.len() || audio.len() < next_check {
                         continue;
                     }
                     let (secs, min_p) = LID_AT[step];
                     let lid = sh.lid.as_ref().expect("detect implies tinylid");
-                    match lid_verdict(lid, &audio, Some(secs), &cands) {
+                    match lid_verdict(lid, &audio, secs, &cands) {
                         Verdict::NotEnough(have) => next_check = audio.len() + ((secs * SR as f32) as usize - have),
                         Verdict::Unknown => step += 1,
-                        Verdict::Lang(l, p, _) => {
+                        Verdict::Lang(l, p) => {
                             step += 1;
                             if p < min_p {
                                 continue; // not sure: the next check hears more
@@ -588,22 +689,7 @@ fn run_inner(sh: &Shared, o: &DictationOptions, rx: &Receiver<Msg>, sink: &mut S
                         }
                     }
                 }
-                Ok(Msg::Finish) => {
-                    ending = Some((Instant::now(), false));
-                    if !keep || confirmed {
-                        continue;
-                    }
-                    // one last look, on all the speech of a recording tinylid never got sure about
-                    let lid = sh.lid.as_ref().expect("detect implies tinylid");
-                    if let Verdict::Lang(l, p, heard) = lid_verdict(lid, &audio, None, &cands) {
-                        if heard >= SR / 2 && p >= LID_MOVE {
-                            lang_p = Some(p);
-                            if !same_code(&l, sess.lang()) {
-                                break l;
-                            }
-                        }
-                    }
-                }
+                Ok(Msg::Finish) => ending = Some((Instant::now(), false)),
             }
         };
         lang = switch_to;

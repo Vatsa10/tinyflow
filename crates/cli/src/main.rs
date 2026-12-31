@@ -118,7 +118,7 @@ fn parse(args: &[String]) -> Result<Opts, String> {
 
 fn engine(o: &Opts) -> Result<Engine, String> {
     let threads = if o.threads > 0 { o.threads } else { std::thread::available_parallelism().map_or(1, |n| n.get()).min(4) };
-    Engine::new(EngineConfig { model_dirs: o.models.clone(), threads, max_loaded: 2 })
+    Engine::new(EngineConfig { model_dirs: o.models.clone(), threads, max_loaded: 3 })
 }
 
 fn run(args: &[String]) -> Result<(), String> {
