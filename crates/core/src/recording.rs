@@ -140,9 +140,47 @@ impl ReleaseTail {
     }
 }
 
+/// Notices a key release that no event reported, from polls of whether the key is physically down.
+///
+/// The system's answer cannot be taken at face value: for some keys and keyboards it is "up" even while the key is
+/// held. So "up" counts only once the same press has also been seen as down; otherwise the poll is blind and
+/// says nothing, and the recording waits for the release event.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ReleaseWatch {
+    seen_down: bool,
+    up_polls: u8,
+}
+
+impl ReleaseWatch {
+    /// One poll while the key should be held. True when the release was missed (up on two polls in a row).
+    pub fn poll(&mut self, is_down: bool) -> bool {
+        self.seen_down |= is_down;
+        self.up_polls = if is_down { 0 } else { self.up_polls.saturating_add(1) };
+        self.seen_down && self.up_polls >= 2
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_blind_key_poll_never_ends_a_recording() {
+        let mut w = ReleaseWatch::default();
+        for _ in 0..300 {
+            assert!(!w.poll(false), "the key was never seen down, so \"up\" means nothing");
+        }
+    }
+
+    #[test]
+    fn a_missed_release_is_noticed_on_the_second_poll() {
+        let mut w = ReleaseWatch::default();
+        assert!(!w.poll(true));
+        assert!(!w.poll(false));
+        assert!(!w.poll(true), "one odd reading is forgiven");
+        assert!(!w.poll(false));
+        assert!(w.poll(false));
+    }
 
     #[test]
     fn pre_roll_keeps_the_newest() {
