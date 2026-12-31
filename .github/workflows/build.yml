@@ -1,0 +1,31 @@
+name: build
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: scripts/fetch-models.sh
+      - run: cargo test --workspace
+      - run: cargo build --release -p tinyflow-cli
+
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - run: scripts/fetch-models.sh
+      - run: cargo test --workspace
+      - run: UNIVERSAL=1 DMG=1 scripts/build-app.sh
+      - run: plutil -lint dist/TinyFlow.app/Contents/Info.plist && codesign --verify --strict --verbose=2 dist/TinyFlow.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TinyFlow
+          path: dist/TinyFlow.dmg
