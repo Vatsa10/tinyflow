@@ -10,7 +10,7 @@ tinylid (spoken-language detection) and [tlottie](https://github.com/dkaraush/tl
   microphone is open only while you dictate.
 - **Live.** Speech is recognized while you talk, so the text is ready when you let go. A small overlay shows only
   your voice level. The final text comes from a second, full-context pass and has punctuation and capitals.
-- **75 languages**, in 38 packs of about 30 to 38 MB. Add any of them from the menu. The spoken language is detected
+- **75 languages**, in 38 packs of about 30 to 38 MB. Add any of them in the app. The spoken language is detected
   automatically among the ones installed.
 
 ![The overlay](docs/overlay-preview.png)
@@ -49,7 +49,7 @@ On first launch macOS asks for two permissions:
 - **Accessibility**, to notice the dictation key in any app and to press ⌘V there.
 
 Text goes to the text cursor of the app that has keyboard focus, on whichever display that is. If you would rather
-hover over a field than click into it, turn on *Insert Text By › Click at the Mouse Pointer First*: TinyFlow then
+hover over a field than click into it, turn on *Typing › Click at the mouse pointer first*: TinyFlow then
 clicks where the pointer is before inserting. It is off by default because a click also presses whatever is under
 the pointer.
 
@@ -60,13 +60,16 @@ the pointer.
 | **Esc** while recording | Cancel |
 | A short accidental tap, or the key used as a modifier (⌥E) | Ignored |
 
-The menu bar icon has the rest: language, shortcut, hold or toggle, how text is inserted (paste, typing, clipboard
-only), the last ten dictations, *Paste Last Dictation*, and *Open at Login*.
+Click the menu bar icon, or open TinyFlow again, for its window (a right click does nothing). It has the permissions,
+languages, shortcut, how text is inserted, the dictionary, past dictations to copy, and *Open at login*. Closing it
+leaves TinyFlow running in the menu bar; *General › Quit* or ⌘Q ends it.
+
+![The window](docs/window.png)
 
 ### Changing the shortcut
 
-*Shortcut* in the menu offers Right Option, Right Command, Right Control, Right Shift and Fn, and **Record
-Shortcut…**: choose it and press what you want. That can be a modifier key by itself, left or right (press and
+The *Shortcut* page offers Right Option, Right Command, Right Control, Right Shift and Fn, and **Record…**:
+click it and press what you want. That can be a modifier key by itself, left or right (press and
 release it), or any key with modifiers, such as ⌃⌥Space or ⇧⌘D, or a function key alone, such as F5. A key that
 types something needs ⌃, ⌥ or ⌘ with it; Esc keeps the current shortcut. A combination is kept from the app in
 front while it is the shortcut. In `config.json` the same is written as `"hotkey": "ctrl+option+space"`.
@@ -76,8 +79,9 @@ the emoji picker.
 
 ### Dictionary, replacements and other settings
 
-*Edit Dictionary and Settings…* opens `~/Library/Application Support/TinyFlow/config.json`. It is read again at the
-next dictation; a file with a mistake is reported in the menu and the previous settings stay in use.
+The *Dictionary* page has both. They and every other setting are in `config.json`, which *General › Settings file*
+opens (`~/Library/Application Support/TinyFlow/config.json`). It is read again at the next dictation; a file with a
+mistake is reported on the *Home* page and the previous settings stay in use.
 
 ```json
 {
@@ -102,8 +106,8 @@ next dictation; a file with a mistake is reported in the menu and the previous s
 
 - `dictionary`: names and terms the recognizer should lean toward.
 - `replacements`: spoken phrase to inserted text, matched on whole words, any capitalization.
-- `auto_languages`: what auto-detect chooses among; leave empty for every installed language. The menu's *Language ›
-  Languages I Speak* sets it.
+- `auto_languages`: what auto-detect chooses among; leave empty for every installed language. The *Languages*
+  page sets it.
 - `voice_commands`: "new line" and "new paragraph", said as their own sentence, become line breaks (English).
 - `keep_mic_ready`: keeps the microphone open between dictations, so the 0.45 s before the key went down are
   part of the recording and the first word is never clipped while the device starts. The price is that macOS
@@ -116,7 +120,7 @@ next dictation; a file with a mistake is reported in the menu and the previous s
 
 ### Languages
 
-The menu's *Language › Add a Language* downloads a pack into `~/Library/Application Support/TinyFlow/models`.
+*Languages › Add a language* downloads a pack into `~/Library/Application Support/TinyFlow/models`.
 A `.tzf` (or `.tzf.gz`) file dropped into that folder by hand is picked up too. To see all packs:
 
 ```bash
@@ -125,9 +129,9 @@ cargo run --release -p tinyflow-cli -- fetch --list
 
 ### Changing language while speaking
 
-With *Detect Automatically* you can go from one language to another in a dictation, and each part is written in its
-own language and script. It works for any languages whose packs are installed. Tick the ones you use under *Language ›
-Languages I Speak*: similar languages (Hindi, Urdu and Marathi, say) are easily confused when all of them are possible.
+With *Detect automatically* you can go from one language to another in a dictation, and each part is written in its
+own language and script. It works for any languages whose packs are installed. Switch on the ones you use under
+*Languages › Languages I speak*: similar languages (Hindi, Urdu and Marathi, say) are easily confused when all of them are possible.
 
 A change is noticed from phrase to phrase (about 3 s); a short phrase between two others may be taken for their
 language. English with an accent stays English: a phrase that two recognizers write in the same words is taken for the
@@ -151,7 +155,8 @@ crates/app    the macOS shell (Rust, AppKit through objc2)
   audio       an Audio Queue delivering 16 kHz mono floats, per dictation or kept open
   hud         the glass overlay
   paste       clipboard + ⌘V on any keyboard layout, the earlier clipboard put back; or typed characters
-  menu, perm
+  window      the settings window: pages described as data, drawn on glass
+  menu, perm  the menu bar icon and what clicks do; the two permissions
 crates/cli    the same engine on WAV files, for testing anywhere
 ```
 
@@ -256,15 +261,16 @@ cargo run --release -p tinyflow-cli -- transcribe --realtime --partials crates/c
 
 ## Troubleshooting
 
-- **The key does nothing.** The menu shows *Allow Accessibility Access…* when the permission is missing. After
-  granting it, the key works within a couple of seconds; if not, quit and reopen. After a rebuild, remove the old
-  TinyFlow entry in System Settings › Privacy & Security › Accessibility and add the new one.
+- **The key does nothing.** The *Home* page shows *Allow…* next to Accessibility when the permission is missing. After
+  granting it, the key works within a couple of seconds; if not, quit and reopen. After a rebuild macOS needs the
+  permission again: TinyFlow clears its old entry and opens its window, so click *Allow…* and switch it on. If it is
+  still not accepted, remove TinyFlow in System Settings › Privacy & Security › Accessibility and add it again.
 - **"Copied" instead of pasted.** Same cause: without Accessibility the app cannot press ⌘V, so it leaves the text
   on the clipboard.
 - **Text stops after 10 to 15 words.** Fixed: versions before the fix ended a held recording after about 4 s when
   macOS did not report the key as held. Rebuild with `INSTALL=1 scripts/build-app.sh`.
-- **Wrong language, or part of the text missing after a change of language.** Choose *Detect Automatically* and tick
-  only the languages you speak under *Language › Languages I Speak*. Their packs must be installed.
+- **Wrong language, or part of the text missing after a change of language.** Choose *Detect automatically* and switch
+  on only the languages you speak under *Languages › Languages I speak*. Their packs must be installed.
 - **Log:** `~/Library/Application Support/TinyFlow/tinyflow.log` (never contains dictated text).
 
 ## License

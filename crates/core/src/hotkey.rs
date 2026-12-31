@@ -156,7 +156,7 @@ impl Mods {
     }
 }
 
-/// Key names as written in the settings, with their key codes and how the menu shows them.
+/// Key names as written in the settings, with their key codes and how the app shows them.
 const KEYS: &[(&str, u16, &str)] = &[
     ("a", 0, "A"), ("s", 1, "S"), ("d", 2, "D"), ("f", 3, "F"), ("h", 4, "H"), ("g", 5, "G"), ("z", 6, "Z"), ("x", 7, "X"), ("c", 8, "C"), ("v", 9, "V"),
     ("b", 11, "B"), ("q", 12, "Q"), ("w", 13, "W"), ("e", 14, "E"), ("r", 15, "R"), ("y", 16, "Y"), ("t", 17, "T"),
@@ -194,11 +194,11 @@ impl Default for Hotkey {
 }
 
 impl Hotkey {
-    /// The choices the menu offers directly; anything else is recorded from the keyboard.
+    /// The choices the app offers directly; anything else is recorded from the keyboard.
     pub const PRESETS: [Hotkey; 5] =
         [Hotkey::Modifier(ModKey::RightOption), Hotkey::Modifier(ModKey::RightCommand), Hotkey::Modifier(ModKey::RightControl), Hotkey::Modifier(ModKey::RightShift), Hotkey::Modifier(ModKey::Fn)];
 
-    /// For the menu: "Right Option (⌥)", "⌃⌥Space".
+    /// For the window: "Right Option (⌥)", "⌃⌥Space".
     pub fn label(self) -> String {
         match self {
             Hotkey::Modifier(m) => m.label().to_string(),
