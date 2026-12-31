@@ -925,6 +925,7 @@ impl App {
             Cmd::InsertType => self.change(|c| c.insert = Insert::Type),
             Cmd::InsertCopy => self.change(|c| c.insert = Insert::Copy),
             Cmd::Fillers => self.change(|c| c.remove_fillers = !c.remove_fillers),
+            Cmd::Numbers => self.change(|c| c.format_numbers = !c.format_numbers),
             Cmd::VoiceCommands => self.change(|c| c.voice_commands = !c.voice_commands),
             Cmd::TrailingSpace => self.change(|c| c.trailing_space = !c.trailing_space),
             Cmd::RestoreClipboard => self.change(|c| c.restore_clipboard = !c.restore_clipboard),

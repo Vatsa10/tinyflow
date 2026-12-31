@@ -576,7 +576,8 @@ impl App {
                     card(
                         "Clean-up",
                         vec![
-                            switch("Remove “um” and “uh”", "", c.remove_fillers, Cmd::Fillers),
+                            switch("Clean up slips", "“um”, words said twice, “five, no sorry, six”. English.", c.remove_fillers, Cmd::Fillers),
+                            switch("Format numbers", "7,458.7, $25.50, ₹2,50,000, 3:30 PM. English.", c.format_numbers, Cmd::Numbers),
                             switch("Spoken line breaks", "Say “new line” or “new paragraph” on its own.", c.voice_commands, Cmd::VoiceCommands),
                         ],
                     ),

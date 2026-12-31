@@ -38,6 +38,7 @@ pub enum Cmd {
     InsertType,
     InsertCopy,
     Fillers,
+    Numbers,
     VoiceCommands,
     TrailingSpace,
     RestoreClipboard,
@@ -54,8 +55,8 @@ pub enum Cmd {
 }
 
 impl Cmd {
-    const ALL: [Cmd; 33] = [
-        Cmd::None, Cmd::OpenWindow, Cmd::ShowPage, Cmd::AddWord, Cmd::RemoveWord, Cmd::AddReplacement, Cmd::RemoveReplacement, Cmd::Language, Cmd::AutoLanguage, Cmd::AddPack, Cmd::Hotkey, Cmd::RecordHotkey, Cmd::KeepMicReady, Cmd::ClickBeforeInsert, Cmd::ModeHold, Cmd::ModeToggle, Cmd::InsertPaste, Cmd::InsertType, Cmd::InsertCopy, Cmd::Fillers,
+    const ALL: [Cmd; 34] = [
+        Cmd::None, Cmd::OpenWindow, Cmd::ShowPage, Cmd::AddWord, Cmd::RemoveWord, Cmd::AddReplacement, Cmd::RemoveReplacement, Cmd::Language, Cmd::AutoLanguage, Cmd::AddPack, Cmd::Hotkey, Cmd::RecordHotkey, Cmd::KeepMicReady, Cmd::ClickBeforeInsert, Cmd::ModeHold, Cmd::ModeToggle, Cmd::InsertPaste, Cmd::InsertType, Cmd::InsertCopy, Cmd::Fillers, Cmd::Numbers,
         Cmd::VoiceCommands, Cmd::TrailingSpace, Cmd::RestoreClipboard, Cmd::Sounds, Cmd::KeepHistory, Cmd::LaunchAtLogin, Cmd::CopyHistory, Cmd::ClearHistory,
         Cmd::OpenConfig, Cmd::OpenModels, Cmd::GrantAccessibility, Cmd::GrantMicrophone, Cmd::Quit,
     ];
