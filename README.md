@@ -102,7 +102,8 @@ next dictation; a file with a mistake is reported in the menu and the previous s
 
 - `dictionary`: names and terms the recognizer should lean toward.
 - `replacements`: spoken phrase to inserted text, matched on whole words, any capitalization.
-- `auto_languages`: what auto-detect chooses among; leave empty for every installed language.
+- `auto_languages`: what auto-detect chooses among; leave empty for every installed language. The menu's *Language ›
+  Languages I Speak* sets it.
 - `voice_commands`: "new line" and "new paragraph", said as their own sentence, become line breaks (English).
 - `keep_mic_ready`: keeps the microphone open between dictations, so the 0.45 s before the key went down are
   part of the recording and the first word is never clipped while the device starts. The price is that macOS
@@ -122,11 +123,21 @@ A `.tzf` (or `.tzf.gz`) file dropped into that folder by hand is picked up too. 
 cargo run --release -p tinyflow-cli -- fetch --list
 ```
 
+### Changing language while speaking
+
+With *Detect Automatically* you can go from one language to another in a dictation, and each part is written in its
+own language and script. It works for any languages whose packs are installed. Tick the ones you use under *Language ›
+Languages I Speak*: similar languages (Hindi, Urdu and Marathi, say) are easily confused when all of them are possible.
+
+A change is noticed from phrase to phrase (about 3 s); a short phrase between two others may be taken for their
+language. This recognizes speech, it does not translate it. It covers the first 10 minutes of a dictation.
+
 ## How it works
 
 ```
 crates/core   everything between microphone samples and the text to insert; no platform code
   engine      live recognition (tinyasr session), language auto-detect (tinylid), model cache
+  mixed       which language each phrase is in, when it changes on the way
   text        filler removal, spoken line breaks, replacements, how the text ends
   hotkey      the shortcut: presets, recorded combinations, the ⌘V key for the keyboard layout in use
   trigger     what pressing it does, as a state machine over key events and time
@@ -250,8 +261,8 @@ cargo run --release -p tinyflow-cli -- transcribe --realtime --partials crates/c
   on the clipboard.
 - **Text stops after 10 to 15 words.** Fixed: versions before the fix ended a held recording after about 4 s when
   macOS did not report the key as held. Rebuild with `INSTALL=1 scripts/build-app.sh`.
-- **Wrong language.** Pick the language in the menu instead of *Detect Automatically*, or list the ones you speak
-  in `auto_languages`.
+- **Wrong language, or part of the text missing after a change of language.** Choose *Detect Automatically* and tick
+  only the languages you speak under *Language › Languages I Speak*. Their packs must be installed.
 - **Log:** `~/Library/Application Support/TinyFlow/tinyflow.log` (never contains dictated text).
 
 ## License
