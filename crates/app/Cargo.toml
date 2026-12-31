@@ -17,14 +17,14 @@ block2 = "0.6"
 dispatch2 = "0.3"
 # Only the parts of each framework the app uses, so it links (and loads) nothing else.
 objc2-foundation = { version = "0.3", default-features = false, features = [
-    "std", "block2", "NSArray", "NSBundle", "NSData", "NSEnumerator", "NSGeometry", "NSObject", "NSRunLoop", "NSString", "NSTimer", "NSURL", "NSDate", "NSObjCRuntime",
+    "std", "block2", "NSArray", "NSBundle", "NSData", "NSEnumerator", "NSGeometry", "NSNotification", "NSObject", "NSRunLoop", "NSString", "NSTimer", "NSURL", "NSDate", "NSObjCRuntime",
     "objc2-core-foundation",
 ] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std", "block2", "objc2-core-foundation", "objc2-core-graphics",
     "NSAlert", "NSAppearance", "NSApplication", "NSBezierPath", "NSBox", "NSButton", "NSCell", "NSColor", "NSControl", "NSEvent", "NSFont", "NSFontDescriptor", "NSGraphics",
-    "NSImage", "NSImageCell", "NSImageView", "NSMenu", "NSMenuItem", "NSPanel", "NSParagraphStyle", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSRunningApplication",
-    "NSScreen", "NSSound", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSText", "NSTextField", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace",
+    "NSImage", "NSImageCell", "NSImageView", "NSMenu", "NSMenuItem", "NSPanel", "NSParagraphStyle", "NSPasteboard", "NSPasteboardItem", "NSPopUpButton", "NSResponder", "NSRunningApplication",
+    "NSScreen", "NSScrollView", "NSSound", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSSwitch", "NSText", "NSTextField", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace",
     "NSAccessibility", "NSUserInterfaceItemIdentification", "NSAccessibilityProtocols",
 ] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFBase", "CFData", "CFDictionary", "CFMachPort", "CFNumber", "CFRunLoop", "CFString", "CFCGTypes"] }

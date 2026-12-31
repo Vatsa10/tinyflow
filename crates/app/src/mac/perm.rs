@@ -68,6 +68,12 @@ pub fn prompt_accessibility() -> bool {
     }
 }
 
+/// Removes this app's own entry from the Accessibility list. Called only while access is not in effect: an entry left
+/// by an earlier build then still shows as switched on but does nothing, and would have to be removed by hand.
+pub fn forget_accessibility() {
+    let _ = std::process::Command::new("/usr/bin/tccutil").args(["reset", "Accessibility", "app.tinyflow.TinyFlow"]).output();
+}
+
 pub fn open_accessibility_settings() {
     open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility");
 }

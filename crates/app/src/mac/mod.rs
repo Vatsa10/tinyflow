@@ -1,4 +1,4 @@
-//! The macOS app: a menu bar item, a global shortcut, the microphone, and the overlay, around the engine in
+//! The macOS app: a menu bar icon, its window, a global shortcut, the microphone, and the overlay, around the engine in
 //! `tinyflow_core`.
 //!
 //! Everything here runs on the main thread except the audio callback (which only forwards samples) and the
@@ -12,6 +12,7 @@ mod menu;
 mod paste;
 mod perm;
 mod util;
+mod window;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -23,7 +24,7 @@ use std::time::{Instant, SystemTime};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSAlert, NSApplication, NSApplicationActivationPolicy, NSMenu, NSSound};
+use objc2_app_kit::{NSAlert, NSApplication, NSApplicationActivationPolicy, NSSound};
 use objc2_foundation::{NSBundle, NSRunLoop, NSRunLoopCommonModes, NSTimer};
 use tinyflow_core::config::{Hotkey, Insert, Mode};
 use tinyflow_core::hotkey::{Capture, Captured, Mods, KEY_ESCAPE};
@@ -46,8 +47,6 @@ const RESTORE_GIVE_UP: f64 = 2.0;
 const CLICK_SETTLE: f64 = 0.15;
 /// Recording a new shortcut waits this long for a key (s).
 const CAPTURE_SECS: f64 = 12.0;
-/// "Paste Last Dictation" waits for its menu to close (s).
-const MENU_SETTLE: f64 = 0.2;
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -95,6 +94,7 @@ pub(crate) struct App {
     next_id: u64,
     hud: hud::Hud,
     status: menu::Status,
+    window: window::Window,
     taps: Option<hotkey::Taps>,
     trusted: bool,
     level: Arc<AtomicU32>,
@@ -105,7 +105,6 @@ pub(crate) struct App {
     /// The paste whose clipboard is still to be settled, and when it happened.
     pasted: Option<(f64, paste::Pasted)>,
     paste_at: Option<(f64, String)>,
-    last_text: String,
 }
 
 /// The languages ticked for auto-detect, as it uses them (none: all of them).
@@ -147,24 +146,6 @@ pub fn run() {
         }
     }
 
-    // The welcome is a modal dialog, so it runs with the state released.
-    let welcome = with_app(|a| (!a.state.onboarded).then(|| a.cfg.hotkey.label())).flatten();
-    if let Some(key) = welcome {
-        alert(
-            "TinyFlow is in your menu bar",
-            &format!(
-                "Hold {key}, speak, and let go: the text is typed where your cursor is. Tap the key twice to keep recording hands-free, and press it once more to finish. Esc cancels.\n\n\
-                 macOS will now ask for two permissions: the microphone, to hear you, and Accessibility, to notice the key in any app and paste the text. \
-                 Everything is recognized on this Mac; no audio or text leaves it."
-            ),
-            mtm,
-        );
-        with_app(|a| {
-            a.state.onboarded = true;
-            let _ = a.state.save(&a.paths.state());
-        });
-    }
-
     with_app(|a| a.startup());
 
     let slow = RcBlock::new(|_: NonNull<NSTimer>| {
@@ -203,6 +184,7 @@ impl App {
         let state = State::load(&paths.state());
         let history = History::new(paths.history(), cfg.history_size);
 
+        let window = window::Window::new(mtm);
         let mut app = App {
             mtm,
             home,
@@ -225,7 +207,8 @@ impl App {
             awaiting: Vec::new(),
             next_id: 0,
             hud: hud::Hud::new(mtm)?,
-            status: menu::Status::new(mtm)?,
+            status: menu::Status::new(mtm, &window.handler)?,
+            window,
             taps: None,
             trusted: false,
             level: Arc::new(AtomicU32::new(0)),
@@ -235,7 +218,6 @@ impl App {
             fast_timer: None,
             pasted: None,
             paste_at: None,
-            last_text: String::new(),
             paths,
         };
         app.hud.set_placement(app.cfg.overlay_screen);
@@ -285,6 +267,9 @@ impl App {
     fn startup(&mut self) {
         self.trusted = perm::accessibility();
         if !self.trusted {
+            if self.bundle.is_some() {
+                perm::forget_accessibility();
+            }
             perm::prompt_accessibility();
         }
         if perm::microphone() == perm::Mic::NotDetermined {
@@ -298,6 +283,14 @@ impl App {
             let now = self.now();
             self.hud.notice("config.json has an error; using defaults", now);
             self.ensure_fast_timer();
+        }
+        // the first run, or something to allow: show where
+        if !self.state.onboarded || !self.trusted || perm::microphone() == perm::Mic::Denied {
+            self.open_window(None);
+        }
+        if !self.state.onboarded {
+            self.state.onboarded = true;
+            let _ = self.state.save(&self.paths.state());
         }
         self.log(&format!("started; models in {}", self.model_dirs.iter().map(|d| d.display().to_string()).collect::<Vec<_>>().join(", ")));
     }
@@ -437,7 +430,7 @@ impl App {
     /// "Record Shortcut…": the next key or combination becomes the shortcut.
     fn begin_capture(&mut self) {
         if self.taps.is_none() {
-            self.notice("Allow Accessibility first: see the TinyFlow menu");
+            self.notice("Allow Accessibility first: click the TinyFlow icon");
             return;
         }
         if self.recording.is_some() {
@@ -524,7 +517,7 @@ impl App {
         let now = self.now();
         let Some(engine) = self.engine.clone() else {
             self.trigger.reset();
-            self.notice("No speech model installed: add a language from the menu");
+            self.notice("No speech model installed: click the TinyFlow icon");
             return;
         };
         match perm::microphone() {
@@ -537,7 +530,7 @@ impl App {
             }
             perm::Mic::Denied => {
                 self.trigger.reset();
-                self.notice("Microphone access is off: see the TinyFlow menu");
+                self.notice("Microphone access is off: click the TinyFlow icon");
                 return;
             }
         }
@@ -657,7 +650,6 @@ impl App {
         } else {
             self.insert(&t.text);
         }
-        self.last_text = t.text.clone();
         self.state.last_lang = t.lang.clone();
         let _ = self.state.save(&self.paths.state());
         if self.cfg.save_history {
@@ -666,6 +658,7 @@ impl App {
                 self.log(&format!("history: {err}"));
             }
         }
+        self.refresh_window(); // its Copy buttons count from the newest
     }
 
     /// Puts text at the cursor the way the settings say, and takes the overlay away.
@@ -797,6 +790,7 @@ impl App {
         self.unstick();
         let now = self.now();
         self.deadlines(now);
+        self.refresh_window();
     }
 
     /// A key release the taps never saw (they are switched off for a moment now and then) would leave a recording
@@ -879,6 +873,31 @@ impl App {
     pub(crate) fn command(&mut self, cmd: Cmd, payload: &str) {
         match cmd {
             Cmd::None => {}
+            Cmd::OpenWindow => self.open_window(None),
+            Cmd::ShowPage => {
+                if let Some(page) = window::Page::named(payload) {
+                    self.show_page(page);
+                }
+            }
+            Cmd::AddWord => {
+                if let Some(word) = self.window.typed(cmd).pop().filter(|w| !w.is_empty() && !self.cfg.dictionary.contains(w)) {
+                    self.change(|c| c.dictionary.push(word));
+                }
+            }
+            Cmd::RemoveWord => self.change(|c| c.dictionary.retain(|w| w != payload)),
+            Cmd::AddReplacement => {
+                if let [from, to] = &self.window.typed(cmd)[..] {
+                    if !from.is_empty() && !to.is_empty() {
+                        let (from, to) = (from.clone(), to.clone());
+                        self.change(|c| {
+                            c.replacements.insert(from, to);
+                        });
+                    }
+                }
+            }
+            Cmd::RemoveReplacement => self.change(|c| {
+                c.replacements.remove(payload);
+            }),
             Cmd::Language => self.change(|c| c.language = payload.to_string()),
             Cmd::AutoLanguage => {
                 let Some(engine) = self.engine.clone() else { return };
@@ -925,15 +944,8 @@ impl App {
                     self.notice("Copied");
                 }
             }
-            Cmd::PasteLast => {
-                if !self.last_text.is_empty() {
-                    self.paste_at = Some((self.now() + MENU_SETTLE, self.last_text.clone()));
-                    self.ensure_fast_timer();
-                }
-            }
             Cmd::ClearHistory => {
                 let _ = self.history.clear();
-                self.last_text.clear();
             }
             Cmd::OpenConfig => {
                 if !self.paths.config().exists() {
@@ -956,6 +968,7 @@ impl App {
             Cmd::AddPack => self.download(payload),
             Cmd::Quit => NSApplication::sharedApplication(self.mtm).terminate(None),
         }
+        self.refresh_window();
     }
 
     // ---- model downloads ---------------------------------------------------------------------------------------
@@ -1000,127 +1013,9 @@ impl App {
             }
         }
     }
-
-    // ---- the menu ------------------------------------------------------------------------------------------------
-
-    pub(crate) fn fill_menu(&mut self, menu: &NSMenu) {
-        self.reload_config_if_changed();
-        self.trusted = perm::accessibility();
-        let s = &self.status;
-        menu.removeAllItems();
-        let add = |i: Retained<objc2_app_kit::NSMenuItem>| menu.addItem(&i);
-
-        let how = match self.cfg.mode {
-            Mode::Hold => format!("Hold {} to dictate", self.cfg.hotkey.short()),
-            Mode::Toggle => format!("Press {} to start and stop", self.cfg.hotkey.short()),
-        };
-        add(s.label(&how));
-        if !self.trusted {
-            add(s.item("Allow Accessibility Access…", Cmd::GrantAccessibility, "", false));
-        }
-        if perm::microphone() != perm::Mic::Authorized {
-            add(s.item("Allow Microphone Access…", Cmd::GrantMicrophone, "", false));
-        }
-        if let Some(e) = &self.engine_error {
-            add(s.label(e));
-        }
-        if self.cfg_error.is_some() {
-            add(s.label("config.json has an error (see tinyflow.log)"));
-        }
-        add(s.separator());
-
-        // languages
-        let langs = self.engine.as_ref().map(|e| e.languages()).unwrap_or_default();
-        let mut items = Vec::new();
-        if self.engine.as_ref().is_some_and(|e| e.has_lid()) && langs.len() > 1 {
-            items.push(s.item("Detect Automatically", Cmd::Language, "auto", self.cfg.is_auto()));
-            let mine = self.engine.as_ref().map(|e| chosen_languages(e, &self.cfg)).unwrap_or_default();
-            let chosen = |code: &str| mine.iter().any(|l| catalog::same_code(l, code));
-            let mut list = vec![s.label("Tick only the ones you speak")];
-            list.extend(langs.iter().map(|l| s.item(&l.name, Cmd::AutoLanguage, &l.code, chosen(&l.code))));
-            items.push(s.submenu("Languages I Speak", &list));
-            items.push(s.separator());
-        }
-        for l in &langs {
-            items.push(s.item(&l.name, Cmd::Language, &l.code, !self.cfg.is_auto() && catalog::same_code(&l.code, &self.cfg.language)));
-        }
-        let installed: Vec<String> = self.engine.as_ref().map(|e| e.installed().into_iter().map(|i| i.pack).collect()).unwrap_or_default();
-        let mut more = Vec::new();
-        for p in catalog::PACKS.iter().filter(|p| !installed.iter().any(|i| i == p.name)) {
-            if self.downloading.iter().any(|d| d == p.name) {
-                more.push(s.label(&format!("Downloading {}…", pack_title(p.name))));
-            } else {
-                more.push(s.item(&format!("{} ({} MB)", pack_title(p.name), p.mib), Cmd::AddPack, p.name, false));
-            }
-        }
-        if !more.is_empty() {
-            if !items.is_empty() {
-                items.push(s.separator());
-            }
-            items.push(s.submenu("Add a Language", &more));
-        }
-        add(s.submenu("Language", &items));
-
-        // shortcut
-        let mut items: Vec<_> = Hotkey::PRESETS.iter().map(|h| s.item(&h.label(), Cmd::Hotkey, &h.to_config(), *h == self.cfg.hotkey)).collect();
-        if !Hotkey::PRESETS.contains(&self.cfg.hotkey) {
-            // one recorded from the keyboard
-            items.push(s.item(&self.cfg.hotkey.label(), Cmd::Hotkey, &self.cfg.hotkey.to_config(), true));
-        }
-        items.push(s.item("Record Shortcut…", Cmd::RecordHotkey, "", false));
-        items.push(s.separator());
-        items.push(s.item("Hold to Talk (double-tap to lock)", Cmd::ModeHold, "", self.cfg.mode == Mode::Hold));
-        items.push(s.item("Press to Start and Stop", Cmd::ModeToggle, "", self.cfg.mode == Mode::Toggle));
-        add(s.submenu("Shortcut", &items));
-
-        add(s.submenu(
-            "Insert Text By",
-            &[
-                s.item("Pasting", Cmd::InsertPaste, "", self.cfg.insert == Insert::Paste),
-                s.item("Typing", Cmd::InsertType, "", self.cfg.insert == Insert::Type),
-                s.item("Copying to the Clipboard Only", Cmd::InsertCopy, "", self.cfg.insert == Insert::Copy),
-                s.separator(),
-                s.item("Click at the Mouse Pointer First", Cmd::ClickBeforeInsert, "", self.cfg.click_before_insert),
-            ],
-        ));
-
-        let mut items = vec![
-            s.item("Remove “Um” and “Uh”", Cmd::Fillers, "", self.cfg.remove_fillers),
-            s.item("Spoken “New Line” and “New Paragraph”", Cmd::VoiceCommands, "", self.cfg.voice_commands),
-            s.item("Add a Space After Each Dictation", Cmd::TrailingSpace, "", self.cfg.trailing_space),
-            s.item("Put the Clipboard Back After Pasting", Cmd::RestoreClipboard, "", self.cfg.restore_clipboard),
-            s.item("Keep Microphone Ready (never clips the first word)", Cmd::KeepMicReady, "", self.cfg.keep_mic_ready),
-            s.item("Start and Stop Sounds", Cmd::Sounds, "", self.cfg.sounds),
-            s.item("Keep History", Cmd::KeepHistory, "", self.cfg.save_history),
-        ];
-        if self.bundle.is_some() {
-            items.push(s.separator());
-            items.push(s.item("Open at Login", Cmd::LaunchAtLogin, "", system::login_enabled(&self.home)));
-        }
-        add(s.submenu("Options", &items));
-        add(s.separator());
-
-        // history
-        let recent = self.history.recent(10);
-        if !recent.is_empty() {
-            let mut items: Vec<_> = recent.iter().enumerate().map(|(k, e)| s.item(&one_line(&e.text, 60), Cmd::CopyHistory, &k.to_string(), false)).collect();
-            items.push(s.separator());
-            items.push(s.item("Clear History", Cmd::ClearHistory, "", false));
-            add(s.submenu("Recent (click to copy)", &items));
-        }
-        let paste_last = s.item("Paste Last Dictation", Cmd::PasteLast, "", false);
-        paste_last.setEnabled(!self.last_text.is_empty());
-        add(paste_last);
-        add(s.separator());
-
-        add(s.item("Edit Dictionary and Settings…", Cmd::OpenConfig, "", false));
-        add(s.item("Open Models Folder", Cmd::OpenModels, "", false));
-        add(s.separator());
-        add(s.item("Quit TinyFlow", Cmd::Quit, "", false));
-    }
 }
 
-/// A pack as the menu names it: its languages ("Hindi, Marathi, Urdu").
+/// A pack as the window names it: its languages ("Hindi, Marathi, Urdu").
 fn pack_title(pack: &str) -> String {
     let Some(p) = catalog::pack(pack) else { return pack.to_string() };
     let mut names: Vec<String> = Vec::new();

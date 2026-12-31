@@ -1,21 +1,30 @@
-//! The menu bar item and its menu. The menu is rebuilt each time it opens, so it always shows the current state.
+//! The menu bar icon, and what clicks do: the icon and every control in the window send a [`Cmd`] to the app.
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{define_class, msg_send, sel, MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::{NSControlStateValueOff, NSControlStateValueOn, NSMenu, NSMenuDelegate, NSMenuItem, NSStatusBar, NSStatusItem, NSVariableStatusItemLength};
-use objc2_foundation::{NSObject, NSObjectProtocol, NSSize, NSString};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSControl, NSEventMask, NSMenuItem, NSStatusBar, NSStatusItem, NSUserInterfaceItemIdentification,
+    NSVariableStatusItemLength, NSWindowDelegate,
+};
+use objc2_foundation::{NSNotification, NSObject, NSObjectProtocol, NSSize, NSString};
 use tinyflow_core::anim::{self, Anim};
 
 use super::hud::image_from_rgba;
-use super::util::ns;
+use super::util::{ns, on_main};
 
-/// What a menu item does; the item carries it as its tag, with a string (a language, a pack) as its represented
-/// object where one is needed.
+/// What a control does; the control carries it as its tag, with a string (a language, a pack) where one is needed:
+/// a menu item as its represented object, any other control as its identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(isize)]
 pub enum Cmd {
     None = 0,
+    OpenWindow,
+    ShowPage,
+    AddWord,
+    RemoveWord,
+    AddReplacement,
+    RemoveReplacement,
     Language,
     AutoLanguage,
     AddPack,
@@ -36,7 +45,6 @@ pub enum Cmd {
     KeepHistory,
     LaunchAtLogin,
     CopyHistory,
-    PasteLast,
     ClearHistory,
     OpenConfig,
     OpenModels,
@@ -46,9 +54,9 @@ pub enum Cmd {
 }
 
 impl Cmd {
-    const ALL: [Cmd; 28] = [
-        Cmd::None, Cmd::Language, Cmd::AutoLanguage, Cmd::AddPack, Cmd::Hotkey, Cmd::RecordHotkey, Cmd::KeepMicReady, Cmd::ClickBeforeInsert, Cmd::ModeHold, Cmd::ModeToggle, Cmd::InsertPaste, Cmd::InsertType, Cmd::InsertCopy, Cmd::Fillers,
-        Cmd::VoiceCommands, Cmd::TrailingSpace, Cmd::RestoreClipboard, Cmd::Sounds, Cmd::KeepHistory, Cmd::LaunchAtLogin, Cmd::CopyHistory, Cmd::PasteLast, Cmd::ClearHistory,
+    const ALL: [Cmd; 33] = [
+        Cmd::None, Cmd::OpenWindow, Cmd::ShowPage, Cmd::AddWord, Cmd::RemoveWord, Cmd::AddReplacement, Cmd::RemoveReplacement, Cmd::Language, Cmd::AutoLanguage, Cmd::AddPack, Cmd::Hotkey, Cmd::RecordHotkey, Cmd::KeepMicReady, Cmd::ClickBeforeInsert, Cmd::ModeHold, Cmd::ModeToggle, Cmd::InsertPaste, Cmd::InsertType, Cmd::InsertCopy, Cmd::Fillers,
+        Cmd::VoiceCommands, Cmd::TrailingSpace, Cmd::RestoreClipboard, Cmd::Sounds, Cmd::KeepHistory, Cmd::LaunchAtLogin, Cmd::CopyHistory, Cmd::ClearHistory,
         Cmd::OpenConfig, Cmd::OpenModels, Cmd::GrantAccessibility, Cmd::GrantMicrophone, Cmd::Quit,
     ];
 
@@ -57,31 +65,50 @@ impl Cmd {
     }
 }
 
+/// After the click has been handled: the app's state may be in use until then.
+fn send(cmd: Cmd, payload: String) {
+    on_main(move || {
+        super::with_app(|app| app.command(cmd, &payload));
+    });
+}
+
 define_class!(
     // SAFETY: NSObject has no subclassing requirements; the class adds no state and is used on the main thread.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "TinyFlowMenuHandler"]
+    #[name = "TinyFlowHandler"]
     pub struct Handler;
 
     unsafe impl NSObjectProtocol for Handler {}
 
     impl Handler {
-        #[unsafe(method(menuAction:))]
-        fn menu_action(&self, sender: &NSMenuItem) {
-            let cmd = Cmd::from_tag(sender.tag());
-            let payload = sender.representedObject().and_then(|o| o.downcast::<NSString>().ok()).map(|s| s.to_string()).unwrap_or_default();
-            // after the menu has closed and this call has returned
-            super::util::on_main(move || {
-                super::with_app(|app| app.command(cmd, &payload));
-            });
+        #[unsafe(method(uiAction:))]
+        fn ui_action(&self, sender: &AnyObject) {
+            let (tag, payload) = if let Some(item) = sender.downcast_ref::<NSMenuItem>() {
+                (item.tag(), item.representedObject().and_then(|o| o.downcast::<NSString>().ok()))
+            } else if let Some(control) = sender.downcast_ref::<NSControl>() {
+                (control.tag(), control.identifier())
+            } else {
+                return;
+            };
+            send(Cmd::from_tag(tag), payload.map(|s| s.to_string()).unwrap_or_default());
         }
     }
 
-    unsafe impl NSMenuDelegate for Handler {
-        #[unsafe(method(menuNeedsUpdate:))]
-        fn menu_needs_update(&self, menu: &NSMenu) {
-            super::with_app(|app| app.fill_menu(menu));
+    unsafe impl NSApplicationDelegate for Handler {
+        /// Opened again (Finder, Spotlight, the Dock) while running.
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        fn reopen(&self, _app: &NSApplication, _visible: bool) -> bool {
+            send(Cmd::OpenWindow, String::new());
+            false
+        }
+    }
+
+    unsafe impl NSWindowDelegate for Handler {
+        /// Back to being only a menu bar icon.
+        #[unsafe(method(windowWillClose:))]
+        fn window_will_close(&self, _n: &NSNotification) {
+            NSApplication::sharedApplication(self.mtm()).setActivationPolicy(NSApplicationActivationPolicy::Accessory);
         }
     }
 );
@@ -94,25 +121,42 @@ impl Handler {
     }
 }
 
+/// A menu item that runs `cmd` (with `payload`) when chosen.
+pub fn menu_item(mtm: MainThreadMarker, handler: &Handler, title: &str, cmd: Cmd, payload: &str) -> Retained<NSMenuItem> {
+    // SAFETY: the selector exists on the handler, which is set as the target right below.
+    let item = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), &ns(title), Some(sel!(uiAction:)), &ns("")) };
+    // SAFETY: the handler lives as long as the app.
+    unsafe { item.setTarget(Some(handler)) };
+    item.setTag(cmd as isize);
+    if !payload.is_empty() {
+        // SAFETY: an immutable string, retained by the item.
+        unsafe { item.setRepresentedObject(Some(&ns(payload))) };
+    }
+    item
+}
+
 pub struct Status {
     mtm: MainThreadMarker,
     item: Retained<NSStatusItem>,
-    _menu: Retained<NSMenu>,
-    handler: Retained<Handler>,
     glyph: Anim,
     recording: Option<bool>,
 }
 
 impl Status {
-    pub fn new(mtm: MainThreadMarker) -> Result<Status, String> {
-        let handler = Handler::new(mtm);
+    pub fn new(mtm: MainThreadMarker, handler: &Handler) -> Result<Status, String> {
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
-        let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &ns("TinyFlow"));
-        menu.setAutoenablesItems(false);
-        // the menu does not retain its delegate: the handler is kept alive below, next to it
-        menu.setDelegate(Some(objc2::runtime::ProtocolObject::from_ref(&*handler)));
-        item.setMenu(Some(&menu));
-        let mut s = Status { mtm, item, _menu: menu, handler, glyph: Anim::new(anim::GLYPH_JSON)?, recording: None };
+        if let Some(button) = item.button(mtm) {
+            // SAFETY: the handler implements the action and lives as long as the app.
+            unsafe {
+                button.setTarget(Some(handler));
+                button.setAction(Some(sel!(uiAction:)));
+            }
+            button.setTag(Cmd::OpenWindow as isize);
+            // only the left button: a right click does nothing
+            button.sendActionOn(NSEventMask::LeftMouseUp);
+            button.setToolTip(Some(&ns("TinyFlow")));
+        }
+        let mut s = Status { mtm, item, glyph: Anim::new(anim::GLYPH_JSON)?, recording: None };
         s.set_recording(false);
         Ok(s)
     }
@@ -132,48 +176,5 @@ impl Status {
         if let Some(button) = self.item.button(self.mtm) {
             button.setImage(Some(&img));
         }
-    }
-
-    /// A menu item that runs `cmd` (with `payload`) when chosen.
-    pub fn item(&self, title: &str, cmd: Cmd, payload: &str, checked: bool) -> Retained<NSMenuItem> {
-        // SAFETY: the selector exists on the handler, which is set as the target right below.
-        let item = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(self.mtm), &ns(title), Some(sel!(menuAction:)), &ns("")) };
-        let target: &AnyObject = &self.handler;
-        // SAFETY: the handler outlives every menu item (it is owned alongside the menu).
-        unsafe { item.setTarget(Some(target)) };
-        item.setTag(cmd as isize);
-        if !payload.is_empty() {
-            let p = ns(payload);
-            let obj: &AnyObject = &p;
-            // SAFETY: an immutable string, retained by the item.
-            unsafe { item.setRepresentedObject(Some(obj)) };
-        }
-        item.setState(if checked { NSControlStateValueOn } else { NSControlStateValueOff });
-        item
-    }
-
-    /// A line of text that cannot be chosen.
-    pub fn label(&self, title: &str) -> Retained<NSMenuItem> {
-        // SAFETY: no action and no target.
-        let item = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(self.mtm), &ns(title), None, &ns("")) };
-        item.setEnabled(false);
-        item
-    }
-
-    pub fn separator(&self) -> Retained<NSMenuItem> {
-        NSMenuItem::separatorItem(self.mtm)
-    }
-
-    /// An item that opens `items` as a submenu.
-    pub fn submenu(&self, title: &str, items: &[Retained<NSMenuItem>]) -> Retained<NSMenuItem> {
-        let sub = NSMenu::initWithTitle(NSMenu::alloc(self.mtm), &ns(title));
-        sub.setAutoenablesItems(false);
-        for i in items {
-            sub.addItem(i);
-        }
-        // SAFETY: no action and no target.
-        let item = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(self.mtm), &ns(title), None, &ns("")) };
-        item.setSubmenu(Some(&sub));
-        item
     }
 }

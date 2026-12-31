@@ -27,7 +27,7 @@ pub fn open_path(path: &Path) {
     NSWorkspace::sharedWorkspace().openURL(&u);
 }
 
-/// The first `max` characters of `s` on one line, with an ellipsis when cut (for menu titles).
+/// The first `max` characters of `s` on one line, with an ellipsis when cut (for lists).
 pub fn one_line(s: &str, max: usize) -> String {
     let flat: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() <= max {
