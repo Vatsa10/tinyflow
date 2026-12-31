@@ -100,7 +100,7 @@ const NAMES: &[(&str, &str)] = &[
 ];
 
 const VARIANTS: &[(&str, &str)] = &[
-    ("hans", "Simplified"), ("hant", "Traditional"), ("deva", "Devanagari only"), ("hira", "Hiragana"), ("kana", "Katakana"),
+    ("hans", "Simplified"), ("hant", "Traditional"), ("deva", "English words in Devanagari"), ("hira", "Hiragana"), ("kana", "Katakana"),
     ("latn", "Latin"), ("cyrl", "Cyrillic"), ("eg", "Egypt"), ("iq", "Iraq"), ("ma", "Morocco"), ("dz", "Algeria"),
     ("tn", "Tunisia"), ("ly", "Libya"), ("sd", "Sudan"), ("ye", "Yemen"), ("mr", "Mauritania"), ("bokmål", "Bokmål"),
     ("nynorsk", "Nynorsk"), ("latin", "Latin"), ("russian", "Russian words in Cyrillic"),

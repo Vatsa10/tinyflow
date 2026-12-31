@@ -36,9 +36,10 @@ const LID_RECONFIRM: f32 = 0.8;
 const KEEP_SECS: usize = 600;
 /// Phrases are judged in batches, once this much new audio is there (s).
 const JUDGE_SECS: usize = 8;
-/// A recognizer is tried on a phrase that sounds like its language at least this much, and at most this many are.
+/// At most this many recognizers are tried on a phrase; when there are more, those whose language it sounds like at
+/// least this much.
 const TRY_FROM: f32 = 0.15;
-const TRY_MAX: usize = 3;
+const TRY_MAX: usize = 4;
 
 pub struct EngineConfig {
     /// Where model files are looked for, in order.
@@ -194,6 +195,11 @@ impl Engine {
         self.shared.auto_candidates(wanted)
     }
 
+    /// Whether auto-detect can use only one of these two codes (spelling variants of one language).
+    pub fn sound_the_same(&self, a: &str, b: &str) -> bool {
+        self.shared.sound_the_same(a, b)
+    }
+
     /// Loads the recognizer for a language (or for where auto-detect would start) ahead of the first dictation.
     /// Returns the model code that will be used.
     pub fn preload(&self, o: &DictationOptions) -> Result<String, String> {
@@ -292,6 +298,12 @@ impl Shared {
         found.into_iter().enumerate().min_by_key(|(k, (i, _))| (!loaded.contains(&i.pack), usize::MAX - cover(i), *k)).map(|(_, f)| f)
     }
 
+    /// Two codes for one spoken language, written differently: listening cannot choose between them.
+    fn sound_the_same(&self, a: &str, b: &str) -> bool {
+        let known = |c: &str| self.lid.as_ref().is_some_and(|m| m.languages().iter().any(|l| same_code(l, c)));
+        same_code(a, b) || (same_code(base(a), base(b)) && !(known(a) && known(b)))
+    }
+
     fn auto_candidates(&self, wanted: &[String]) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         if wanted.is_empty() {
@@ -306,8 +318,11 @@ impl Shared {
         } else {
             for w in wanted {
                 if let Some((_, code)) = self.resolve(w, wanted) {
-                    if !out.iter().any(|o| same_code(o, &code)) {
-                        out.push(code);
+                    match out.iter().position(|o| self.sound_the_same(o, &code)) {
+                        // of several spellings of a language the plain one
+                        Some(k) if base(&code) == code => out[k] = code,
+                        Some(_) => {}
+                        None => out.push(code),
                     }
                 }
             }
@@ -527,7 +542,7 @@ impl Follower<'_> {
         if !self.seen.contains(&order[0]) {
             self.seen.push(order[0]);
         }
-        order.retain(|k| heard[*k] >= TRY_FROM || self.seen.contains(k));
+        order.retain(|k| self.cands.len() <= TRY_MAX || heard[*k] >= TRY_FROM || self.seen.contains(k));
         let (mut sure, mut text) = (vec![None; heard.len()], vec![String::new(); heard.len()]);
         for &k in order.iter().take(TRY_MAX) {
             let (models, code) = self.sh.recognizer(&self.cands[k], self.cands)?;
