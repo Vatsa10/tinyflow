@@ -108,6 +108,11 @@ pub(crate) struct App {
     last_text: String,
 }
 
+/// The languages ticked for auto-detect, as it uses them (none: all of them).
+fn chosen_languages(engine: &Engine, cfg: &Config) -> Vec<String> {
+    if cfg.auto_languages.is_empty() { Vec::new() } else { engine.auto_candidates(&cfg.auto_languages) }
+}
+
 fn performance_cores() -> usize {
     let sysctl = |name: &str| -> Option<usize> {
         let out = std::process::Command::new("/usr/sbin/sysctl").args(["-n", name]).output().ok()?;
@@ -875,14 +880,18 @@ impl App {
         match cmd {
             Cmd::None => {}
             Cmd::Language => self.change(|c| c.language = payload.to_string()),
-            Cmd::AutoLanguage => self.change(|c| {
-                let before = c.auto_languages.len();
-                c.auto_languages.retain(|l| !catalog::same_code(l, payload));
-                if c.auto_languages.len() == before {
-                    c.auto_languages.push(payload.to_string());
-                }
-                c.language = "auto".into();
-            }),
+            Cmd::AutoLanguage => {
+                let Some(engine) = self.engine.clone() else { return };
+                self.change(|c| {
+                    let on = chosen_languages(&engine, c).iter().any(|l| catalog::same_code(l, payload));
+                    // a spelling variant takes the place of the other one
+                    c.auto_languages.retain(|l| !engine.sound_the_same(l, payload));
+                    if !on {
+                        c.auto_languages.push(payload.to_string());
+                    }
+                    c.language = "auto".into();
+                });
+            }
             Cmd::Hotkey => {
                 if let Ok(h) = Hotkey::parse(payload) {
                     self.change(|c| c.hotkey = h);
@@ -1025,10 +1034,11 @@ impl App {
         let mut items = Vec::new();
         if self.engine.as_ref().is_some_and(|e| e.has_lid()) && langs.len() > 1 {
             items.push(s.item("Detect Automatically", Cmd::Language, "auto", self.cfg.is_auto()));
-            let chosen = |code: &str| self.cfg.auto_languages.iter().any(|l| catalog::same_code(l, code));
-            let mut mine = vec![s.label("Tick only the ones you speak")];
-            mine.extend(langs.iter().map(|l| s.item(&l.name, Cmd::AutoLanguage, &l.code, chosen(&l.code))));
-            items.push(s.submenu("Languages I Speak", &mine));
+            let mine = self.engine.as_ref().map(|e| chosen_languages(e, &self.cfg)).unwrap_or_default();
+            let chosen = |code: &str| mine.iter().any(|l| catalog::same_code(l, code));
+            let mut list = vec![s.label("Tick only the ones you speak")];
+            list.extend(langs.iter().map(|l| s.item(&l.name, Cmd::AutoLanguage, &l.code, chosen(&l.code))));
+            items.push(s.submenu("Languages I Speak", &list));
             items.push(s.separator());
         }
         for l in &langs {
