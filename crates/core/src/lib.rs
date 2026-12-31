@@ -14,6 +14,7 @@ pub mod config;
 pub mod engine;
 pub mod history;
 pub mod hotkey;
+pub mod mixed;
 pub mod recording;
 pub mod store;
 pub mod system;
