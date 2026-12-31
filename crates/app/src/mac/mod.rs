@@ -609,13 +609,7 @@ impl App {
             return; // from a dictation that was cancelled
         }
         match update {
-            Update::Listening { .. } => {}
-            // the overlay belongs to the newest dictation
-            Update::Partial { text } => {
-                if live || self.recording.is_none() {
-                    self.hud.set_text(&text);
-                }
-            }
+            Update::Listening { .. } | Update::Partial { .. } => {}
             Update::Final(t) => {
                 if live {
                     // the engine ended it (the length limit): stop listening too
@@ -894,7 +888,6 @@ impl App {
             Cmd::InsertPaste => self.change(|c| c.insert = Insert::Paste),
             Cmd::InsertType => self.change(|c| c.insert = Insert::Type),
             Cmd::InsertCopy => self.change(|c| c.insert = Insert::Copy),
-            Cmd::LivePreview => self.change(|c| c.live_preview = !c.live_preview),
             Cmd::Fillers => self.change(|c| c.remove_fillers = !c.remove_fillers),
             Cmd::VoiceCommands => self.change(|c| c.voice_commands = !c.voice_commands),
             Cmd::TrailingSpace => self.change(|c| c.trailing_space = !c.trailing_space),
@@ -1070,7 +1063,6 @@ impl App {
         ));
 
         let mut items = vec![
-            s.item("Show Words While Speaking", Cmd::LivePreview, "", self.cfg.live_preview),
             s.item("Remove “Um” and “Uh”", Cmd::Fillers, "", self.cfg.remove_fillers),
             s.item("Spoken “New Line” and “New Paragraph”", Cmd::VoiceCommands, "", self.cfg.voice_commands),
             s.item("Add a Space After Each Dictation", Cmd::TrailingSpace, "", self.cfg.trailing_space),

@@ -217,7 +217,7 @@ fn transcribe(o: &Opts) -> Result<(), String> {
         let (tx, rx) = mpsc::channel();
         let t0 = Instant::now();
         let d = e.start(
-            o.cfg.dictation_options(&o.start_lang),
+            DictationOptions { live: true, ..o.cfg.dictation_options(&o.start_lang) },
             Box::new(move |u| {
                 let _ = tx.send((t0.elapsed(), u));
             }),

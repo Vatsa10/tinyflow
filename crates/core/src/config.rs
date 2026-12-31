@@ -60,8 +60,6 @@ pub struct Config {
     pub remove_fillers: bool,
     pub voice_commands: bool,
     pub ellipsis: Ellipsis,
-    /// Show the words in the overlay while speaking.
-    pub live_preview: bool,
     pub overlay_screen: OverlayScreen,
     /// Keep the microphone open between dictations. The first word is then never clipped (the last 0.45 s before
     /// the key went down are included), at the price of the system's microphone indicator staying lit.
@@ -95,7 +93,6 @@ impl Default for Config {
             remove_fillers: true,
             voice_commands: false,
             ellipsis: Ellipsis::default(),
-            live_preview: true,
             overlay_screen: OverlayScreen::default(),
             keep_mic_ready: false,
             sounds: false,

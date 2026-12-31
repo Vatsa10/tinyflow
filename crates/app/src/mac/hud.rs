@@ -1,10 +1,10 @@
-//! The overlay shown while dictating: a capsule of dark glass near the bottom of the screen, with the voice bars
-//! and, as words are recognized, the text.
+//! The overlay shown while dictating: a capsule of dark glass near the bottom of the screen, with the voice bars,
+//! or a short notice in their place.
 //!
 //! Black and white only. The surface is the system's own translucent HUD material (a real blur of what is behind
 //! it, which the system turns solid under Reduce Transparency), a hairline of white marks its edge, and everything
-//! on it is white. Motion follows `tinyflow_core::anim::hud`: it appears at once, the width springs after the text,
-//! it fades out briefly, and nothing moves under Reduce Motion.
+//! on it is white. Motion follows `tinyflow_core::anim::hud`: it appears at once and fades out briefly, or just
+//! goes under Reduce Motion.
 
 use std::ptr;
 
@@ -20,7 +20,7 @@ use objc2_app_kit::{
 use objc2_core_foundation::{CFData, CFRetained};
 use objc2_core_graphics::{CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage, CGImageAlphaInfo};
 use objc2_foundation::{NSEdgeInsets, NSPoint, NSRect, NSSize};
-use tinyflow_core::anim::{self, hud, Anim, LevelMeter, Spring};
+use tinyflow_core::anim::{self, hud, Anim, LevelMeter};
 use tinyflow_core::config::OverlayScreen;
 
 use super::util::ns;
@@ -47,7 +47,7 @@ pub struct Hud {
     level_anim: Anim,
     busy_anim: Anim,
     meter: LevelMeter,
-    width: Spring,
+    width: f64,
     mode: Mode,
     text_width: f64,
     last_tick: f64,
@@ -136,8 +136,7 @@ impl Hud {
         // SAFETY: reading an immutable AppKit constant.
         label.setFont(Some(&NSFont::systemFontOfSize_weight(hud::FONT_SIZE, unsafe { NSFontWeightMedium })));
         label.setTextColor(Some(&NSColor::colorWithWhite_alpha(1.0, 0.94)));
-        // the newest words stay visible: a long text loses its beginning, not its end
-        label.setLineBreakMode(NSLineBreakMode::ByTruncatingHead);
+        label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
         label.setUsesSingleLineMode(true);
         label.setHidden(true);
         root.addSubview(&label);
@@ -152,7 +151,7 @@ impl Hud {
             level_anim: Anim::new(anim::LEVEL_JSON)?,
             busy_anim: Anim::new(anim::BUSY_JSON)?,
             meter: LevelMeter::default(),
-            width: Spring::new(hud::MIN_WIDTH, hud::WIDTH_RESPONSE),
+            width: hud::MIN_WIDTH,
             mode: Mode::Hidden,
             text_width: 0.0,
             last_tick: 0.0,
@@ -202,7 +201,6 @@ impl Hud {
     fn target_width(&self) -> f64 {
         let w = match self.mode {
             Mode::Notice { .. } => self.text_width + 2.0 * (hud::PAD + 4.0),
-            _ if self.text_width > 0.0 => hud::PAD + BARS_W + hud::GAP + self.text_width + hud::PAD + 4.0,
             _ => hud::MIN_WIDTH,
         };
         w.clamp(hud::MIN_WIDTH, hud::MAX_WIDTH)
@@ -210,12 +208,12 @@ impl Hud {
 
     /// Applies the current width to the window and lays the content out in it.
     fn layout(&self) {
-        let w = self.width.value.round();
+        let w = self.width.round();
         let frame = NSRect::new(NSPoint::new((self.anchor.0 - w / 2.0).round(), self.anchor.1), NSSize::new(w, hud::HEIGHT));
         self.panel.setFrame_display(frame, true);
         self.panel.invalidateShadow();
         let notice = matches!(self.mode, Mode::Notice { .. });
-        let left = if notice { hud::PAD + 4.0 } else { hud::PAD + BARS_W + hud::GAP };
+        let left = hud::PAD + 4.0;
         let h = self.label.frame().size.height;
         self.label.setFrame(NSRect::new(NSPoint::new(left, ((hud::HEIGHT - h) / 2.0).round()), NSSize::new((w - left - hud::PAD).max(0.0), h)));
         self.bars.setHidden(notice);
@@ -233,25 +231,12 @@ impl Hud {
         self.mode = Mode::Listening;
         self.set_label("");
         self.meter.reset();
-        self.width.snap(self.target_width());
+        self.width = self.target_width();
         self.last_tick = now;
         self.panel.setAlphaValue(1.0);
         self.render_bars(now, 0.0);
         self.layout();
         self.panel.orderFrontRegardless();
-    }
-
-    /// The words so far.
-    pub fn set_text(&mut self, text: &str) {
-        if !matches!(self.mode, Mode::Listening | Mode::Busy { .. }) {
-            return;
-        }
-        self.set_label(text);
-        self.width.target = self.target_width();
-        if reduce_motion() {
-            self.width.snap(self.target_width());
-        }
-        self.layout();
     }
 
     pub fn set_busy(&mut self, now: f64) {
@@ -272,7 +257,7 @@ impl Hud {
         }
         self.mode = Mode::Notice { until: now + secs };
         self.set_label(text);
-        self.width.snap(self.target_width());
+        self.width = self.target_width();
         self.last_tick = now;
         self.panel.setAlphaValue(1.0);
         self.layout();
@@ -342,10 +327,6 @@ impl Hud {
                 self.render_bars(now, level);
             }
             Mode::Busy { .. } => self.render_bars(now, 0.0),
-        }
-        if !self.width.settled() || (self.width.value - self.width.target).abs() > 0.01 {
-            self.width.step(dt);
-            self.layout();
         }
         true
     }

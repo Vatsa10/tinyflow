@@ -32,7 +32,7 @@ impl Config {
             auto_languages: self.auto_languages.clone(),
             start_lang: start_lang.to_string(),
             phrases: self.dictionary.clone(),
-            live: self.live_preview,
+            live: false,
             beam: self.beam,
             text: self.text_options(),
             max_secs: self.max_seconds,

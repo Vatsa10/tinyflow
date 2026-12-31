@@ -41,7 +41,7 @@ fn english_dictation_with_live_text() {
     let e = engine(dir);
     let pcm = audio("en_experience_proves_this.wav");
     let (tx, rx) = mpsc::channel();
-    let d = e.start(options("en"), Box::new(move |u| tx.send(u).unwrap()));
+    let d = e.start(DictationOptions { live: true, ..options("en") }, Box::new(move |u| tx.send(u).unwrap()));
     for c in pcm.chunks(640) {
         d.push(c);
     }

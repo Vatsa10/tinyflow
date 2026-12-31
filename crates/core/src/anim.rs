@@ -71,65 +71,22 @@ fn words_as_bytes(px: &[u32]) -> &[u8] {
 }
 
 /// Layout and motion of the recording overlay, in one place. The motion follows a few fixed rules: the overlay is
-/// summoned by a key many times a day, so it appears at once with no entrance animation; its width follows the text
-/// on a critically damped spring (it starts from wherever it is, so a change mid-flight never jumps); it leaves with
-/// a short ease-out fade; and with Reduce Motion on nothing moves, values are set directly.
+/// summoned by a key many times a day, so it appears at once with no entrance animation; it leaves with a short
+/// ease-out fade, or at once with Reduce Motion on.
 pub mod hud {
     /// Pill height and the width that holds only the voice bars (pt).
     pub const HEIGHT: f64 = 40.0;
     pub const MIN_WIDTH: f64 = 76.0;
     pub const MAX_WIDTH: f64 = 560.0;
-    /// Space left and right of the content, and between the bars and the text (pt).
+    /// Space left and right of the content (pt).
     pub const PAD: f64 = 14.0;
-    pub const GAP: f64 = 10.0;
     /// Distance of the pill from the bottom of the screen's usable area (pt).
     pub const BOTTOM: f64 = 72.0;
     pub const FONT_SIZE: f64 = 13.0;
-    /// Spring response of the width (s): Apple's value for moving things, with no overshoot.
-    pub const WIDTH_RESPONSE: f64 = 0.30;
     /// The fade out (s): well under the 300 ms ceiling for interface motion.
     pub const EXIT_FADE: f64 = 0.14;
     /// How long a notice (an error, "No speech heard") stays (s).
     pub const NOTICE_SECS: f64 = 2.2;
-}
-
-/// A critically damped spring (damping ratio 1: no overshoot from rest), stepped in closed form so any frame time
-/// is stable. Retargeting keeps the current value and velocity, which is what makes it interruptible.
-#[derive(Debug, Clone, Copy)]
-pub struct Spring {
-    pub value: f64,
-    pub velocity: f64,
-    pub target: f64,
-    omega: f64,
-}
-
-impl Spring {
-    /// `response`: roughly how long it takes to get there (s).
-    pub fn new(value: f64, response: f64) -> Spring {
-        Spring { value, velocity: 0.0, target: value, omega: std::f64::consts::TAU / response.max(1e-3) }
-    }
-
-    /// Jump there, at rest (Reduce Motion, or a value nobody is looking at yet).
-    pub fn snap(&mut self, value: f64) {
-        (self.value, self.velocity, self.target) = (value, 0.0, value);
-    }
-
-    pub fn step(&mut self, dt: f64) -> f64 {
-        let (w, t) = (self.omega, dt.max(0.0));
-        let y0 = self.value - self.target;
-        let c = self.velocity + w * y0;
-        let e = (-w * t).exp();
-        self.value = self.target + (y0 + c * t) * e;
-        self.velocity = (self.velocity - w * c * t) * e;
-        if self.settled() {
-            self.snap(self.target);
-        }
-        self.value
-    }
-
-    pub fn settled(&self) -> bool {
-        (self.value - self.target).abs() < 0.25 && self.velocity.abs() < 0.5
-    }
 }
 
 /// `cubic-bezier(0.23, 1, 0.32, 1)`: the strong ease-out for things entering or leaving. `t` and the result are in
@@ -223,42 +180,6 @@ mod tests {
         let alpha = g.render_alpha(0.0, 36, 36).unwrap();
         assert_eq!(alpha.len(), 36 * 36);
         assert!(alpha.contains(&255) && alpha.contains(&0));
-    }
-
-    #[test]
-    fn spring_settles_without_overshoot_and_retargets_smoothly() {
-        let mut s = Spring::new(76.0, hud::WIDTH_RESPONSE);
-        s.target = 400.0;
-        let mut prev = s.value;
-        for _ in 0..120 {
-            let v = s.step(1.0 / 60.0);
-            assert!(v >= prev - 1e-9 && v <= 400.0 + 1e-9, "monotonic, no overshoot: {prev} -> {v}");
-            prev = v;
-        }
-        assert!(s.settled() && s.value == 400.0);
-        // most of the way within the response time
-        let mut s = Spring::new(0.0, 0.3);
-        s.target = 100.0;
-        for _ in 0..18 {
-            s.step(1.0 / 60.0);
-        }
-        assert!(s.value > 90.0, "{}", s.value);
-        // a new target mid-flight starts from the live value and velocity: no jump
-        let mut s = Spring::new(0.0, 0.3);
-        s.target = 100.0;
-        for _ in 0..5 {
-            s.step(1.0 / 60.0);
-        }
-        let (before, vel) = (s.value, s.velocity);
-        s.target = 20.0;
-        let after = s.step(1.0 / 600.0);
-        assert!(vel > 0.0 && (after - before - vel / 600.0).abs() < 0.2, "it keeps moving at its speed: {before} -> {after} at {vel}/s");
-        // one long frame is as stable as many short ones
-        let mut s = Spring::new(0.0, 0.3);
-        s.target = 50.0;
-        assert!((s.step(10.0) - 50.0).abs() < 1e-6);
-        s.snap(7.0);
-        assert_eq!((s.value, s.velocity, s.target), (7.0, 0.0, 7.0));
     }
 
     #[test]
