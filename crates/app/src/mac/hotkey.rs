@@ -91,7 +91,8 @@ impl Taps {
     }
 }
 
-/// Whether a key is physically down right now, whatever events were or were not seen.
+/// Whether the system says a key is physically down right now, whatever events were or were not seen. For some keys
+/// it says no while they are held, so a "no" needs `ReleaseWatch` to judge it.
 pub fn key_is_down(keycode: u16) -> bool {
     CGEventSource::key_state(CGEventSourceStateID::HIDSystemState, keycode)
 }

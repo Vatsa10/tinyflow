@@ -27,7 +27,7 @@ use objc2_app_kit::{NSAlert, NSApplication, NSApplicationActivationPolicy, NSMen
 use objc2_foundation::{NSBundle, NSRunLoop, NSRunLoopCommonModes, NSTimer};
 use tinyflow_core::config::{Hotkey, Insert, Mode};
 use tinyflow_core::hotkey::{Capture, Captured, Mods, KEY_ESCAPE};
-use tinyflow_core::recording::ReleaseTail;
+use tinyflow_core::recording::{ReleaseTail, ReleaseWatch};
 use tinyflow_core::engine::{Transcript, Update};
 use tinyflow_core::history::{Entry, History};
 use tinyflow_core::trigger::{Action, Trigger};
@@ -87,8 +87,8 @@ pub(crate) struct App {
     capture: Option<(Capture, f64)>,
     /// The shortcut is a key combination and its key is down.
     hot_down: bool,
-    /// How many checks in a row found the shortcut key up while a recording still waits for its release.
-    stuck_checks: u8,
+    /// Notices when the release of the held shortcut key was missed.
+    release_watch: ReleaseWatch,
     last_fast_tick: f64,
     /// Dictations whose final text is still to come (a new one may start before the last has finished).
     awaiting: Vec<u64>,
@@ -215,7 +215,7 @@ impl App {
             tail: ReleaseTail::new(),
             capture: None,
             hot_down: false,
-            stuck_checks: 0,
+            release_watch: ReleaseWatch::default(),
             last_fast_tick: 0.0,
             awaiting: Vec::new(),
             next_id: 0,
@@ -383,7 +383,9 @@ impl App {
             Key::Other => self.trigger.other_key(now),
             Key::Escape => self.trigger.escape(),
         };
-        self.stuck_checks = 0;
+        if key == Key::HotDown {
+            self.release_watch = ReleaseWatch::default();
+        }
         if action != Action::None {
             // outside the event tap: starting the microphone must not hold up the keyboard
             on_main(move || {
@@ -543,6 +545,7 @@ impl App {
                 }
                 self.tail = ReleaseTail::new();
                 self.recording = Some(Recording { dictation, id });
+                self.unstick(); // the first poll, while the key was only just pressed
                 self.hud.show_listening(now);
                 self.status.set_recording(true);
                 self.ensure_fast_timer();
@@ -776,7 +779,7 @@ impl App {
     }
 
     /// A key release the taps never saw (they are switched off for a moment now and then) would leave a recording
-    /// waiting for it. If the shortcut key is in fact up, on two checks in a row, the release is made up for.
+    /// waiting for it. If the shortcut key is in fact up (see [`ReleaseWatch`]), the release is made up for.
     fn unstick(&mut self) {
         let keycode = match self.cfg.hotkey {
             // Fn is not reliably reported by the key-state query
@@ -785,16 +788,10 @@ impl App {
             Hotkey::Key { keycode, .. } => Some(keycode),
         };
         let waiting = self.trigger.is_holding() && self.recording.is_some();
-        match keycode {
-            Some(k) if waiting && !hotkey::key_is_down(k) => {
-                self.stuck_checks += 1;
-                if self.stuck_checks >= 2 {
-                    self.log("the shortcut's release was missed; ending the recording");
-                    self.hot_down = false;
-                    self.on_key(Key::HotUp);
-                }
-            }
-            _ => self.stuck_checks = 0,
+        if waiting && keycode.is_some_and(|k| self.release_watch.poll(hotkey::key_is_down(k))) {
+            self.log("the shortcut's release was missed; ending the recording");
+            self.hot_down = false;
+            self.on_key(Key::HotUp);
         }
     }
 
