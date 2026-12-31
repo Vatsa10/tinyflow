@@ -130,7 +130,9 @@ own language and script. It works for any languages whose packs are installed. T
 Languages I Speak*: similar languages (Hindi, Urdu and Marathi, say) are easily confused when all of them are possible.
 
 A change is noticed from phrase to phrase (about 3 s); a short phrase between two others may be taken for their
-language. This recognizes speech, it does not translate it. It covers the first 10 minutes of a dictation.
+language. English with an accent stays English: a phrase that two recognizers write in the same words is taken for the
+language of those words, even if it sounds like another. Of two spellings of one language (*Hindi* and *Hindi (English
+words in Devanagari)*) auto-detect uses one. This recognizes speech, it does not translate it. It covers the first 10 minutes of a dictation.
 
 ## How it works
 
