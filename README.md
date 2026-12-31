@@ -198,7 +198,8 @@ Taken from how Hex does things (ideas, not code), where it makes dictation bette
   something else was copied.
 - ⌘V follows the keyboard layout (Dvorak, "Dvorak - QWERTY ⌘", non-Latin layouts).
 - The recording ends when the voice does, not a fixed time after key-up.
-- A key release the taps missed is noticed and made up for, so a recording cannot hang.
+- A key release the taps missed is noticed and made up for, on keyboards that report which keys are held. On
+  others, press and release the key again to end the recording.
 - An optional always-ready microphone with pre-roll (Hex's default; here a choice, because it keeps the macOS
   microphone indicator lit).
 - The overlay can open on the pointer's display (`overlay_screen`).
@@ -250,6 +251,8 @@ cargo run --release -p tinyflow-cli -- transcribe --realtime --partials crates/c
   TinyFlow entry in System Settings › Privacy & Security › Accessibility and add the new one.
 - **"Copied" instead of pasted.** Same cause: without Accessibility the app cannot press ⌘V, so it leaves the text
   on the clipboard.
+- **Text stops after 10 to 15 words.** Fixed: versions before the fix ended a held recording after about 4 s when
+  macOS did not report the key as held. Rebuild with `INSTALL=1 scripts/build-app.sh`.
 - **Wrong language.** Pick the language in the menu instead of *Detect Automatically*, or list the ones you speak
   in `auto_languages`.
 - **Log:** `~/Library/Application Support/TinyFlow/tinyflow.log` (never contains dictated text).
