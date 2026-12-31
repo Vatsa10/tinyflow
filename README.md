@@ -92,6 +92,7 @@ mistake is reported on the *Home* page and the previous settings stay in use.
   "dictionary": ["TinyASR", "Kubernetes", "Priya"],
   "replacements": { "my email": "me@example.com", "tiny flow": "TinyFlow" },
   "remove_fillers": true,
+  "format_numbers": true,
   "voice_commands": false,
   "ellipsis": "strip",
   "insert": "paste",
@@ -108,6 +109,10 @@ mistake is reported on the *Home* page and the previous settings stay in use.
 - `replacements`: spoken phrase to inserted text, matched on whole words, any capitalization.
 - `auto_languages`: what auto-detect chooses among; leave empty for every installed language. The *Languages*
   page sets it.
+- `remove_fillers`: drops "um" and "uh", words said twice by a slip ("I I want"), and a value corrected on the spot
+  ("at five, no sorry, six"; only a number for a number, a day for a day, a month for a month) (English).
+- `format_numbers`: 42, 7,458.7, $25.50, ₹2,50,000, 12%, 3:30 PM, 21st, however the recognizer wrote them; one to nine
+  stay words (English).
 - `voice_commands`: "new line" and "new paragraph", said as their own sentence, become line breaks (English).
 - `keep_mic_ready`: keeps the microphone open between dictations, so the 0.45 s before the key went down are
   part of the recording and the first word is never clipped while the device starts. The price is that macOS
@@ -144,7 +149,8 @@ words in Devanagari)*) auto-detect uses one. This recognizes speech, it does not
 crates/core   everything between microphone samples and the text to insert; no platform code
   engine      live recognition (tinyasr session), language auto-detect (tinylid), model cache
   mixed       which language each phrase is in, when it changes on the way
-  text        filler removal, spoken line breaks, replacements, how the text ends
+  text        fillers and slips, spoken line breaks, replacements, how the text ends
+  numbers     English numbers, money and times in one written form
   hotkey      the shortcut: presets, recorded combinations, the ⌘V key for the keyboard layout in use
   trigger     what pressing it does, as a state machine over key events and time
   recording   pre-roll, and when a recording ends after the key is released
@@ -227,7 +233,10 @@ microphone over a Bluetooth one would help headset users and is not done yet.
 
 What was run, on Linux x86-64 (the engine and everything in `crates/core` is platform independent):
 
-- `cargo test --workspace`: 53 unit tests and 6 end-to-end tests on real recordings (live text, auto-detect
+- `scripts/eval.py`: speaks the sentences of `scripts/eval.tsv` with four macOS voices (two Indian, one American, one
+  British), dictates them and scores numbers, money, times, slips, words that must stay, silence, quiet speech,
+  clipped starts and long dictations. Several `--cli` compare builds.
+- `cargo test --workspace`: 69 unit tests and 6 end-to-end tests on real recordings (live text, auto-detect
   switching language, silence, cancel, the length limit, clean-up).
 - The CLI on real speech in 10 languages with auto-detect starting from English: English, German, Spanish, French,
   Italian, Japanese, Korean, Portuguese (human recordings with reference transcripts), Hindi and Russian
