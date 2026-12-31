@@ -307,6 +307,9 @@ impl App {
     }
 
     pub(crate) fn taps_keep_alive(&mut self) {
+        if self.taps.as_ref().is_some_and(|t| t.interrupted()) {
+            self.release_watch.interrupted();
+        }
         if self.taps.as_ref().is_some_and(|t| !t.keep_alive()) {
             self.taps = None;
             self.install_taps();
@@ -314,6 +317,22 @@ impl App {
     }
 
     // ---- the shortcut ----------------------------------------------------------------------------------------
+
+    /// Another key's event shows which modifiers are down: if the held shortcut is not among them, its release was
+    /// missed.
+    pub(crate) fn check_still_held(&mut self, keycode: u16, flags: u64) {
+        if let Hotkey::Modifier(m) = self.cfg.hotkey {
+            if keycode != m.keycode() && self.trigger.is_holding() && !m.may_be_held(flags) {
+                self.missed_release();
+            }
+        }
+    }
+
+    fn missed_release(&mut self) {
+        self.log("the shortcut's release was missed; ending the recording");
+        self.hot_down = false;
+        self.on_key(Key::HotUp);
+    }
 
     /// A modifier key went down or up (from the listening tap).
     pub(crate) fn modifier_event(&mut self, keycode: u16, flags: u64) {
@@ -725,6 +744,9 @@ impl App {
         }
         if self.recording.is_some() {
             self.tail.observe(rms, dt);
+            if self.trigger.is_holding() && self.release_watch.listen(self.tail.is_quiet(rms), dt) {
+                self.missed_release();
+            }
             if self.tail.done(now, rms) {
                 self.finish_recording();
             }
@@ -789,9 +811,7 @@ impl App {
         };
         let waiting = self.trigger.is_holding() && self.recording.is_some();
         if waiting && keycode.is_some_and(|k| self.release_watch.poll(hotkey::key_is_down(k))) {
-            self.log("the shortcut's release was missed; ending the recording");
-            self.hot_down = false;
-            self.on_key(Key::HotUp);
+            self.missed_release();
         }
     }
 

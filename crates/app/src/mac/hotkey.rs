@@ -79,6 +79,11 @@ impl Taps {
         Some(Taps { modifiers, keys })
     }
 
+    /// Whether a tap is off right now, so that key events are being missed.
+    pub fn interrupted(&self) -> bool {
+        [&self.modifiers, &self.keys].iter().any(|t| !t.healthy() || !CGEvent::tap_is_enabled(&t.port))
+    }
+
     /// The system disables a tap that was slow once, or while the user types into a secure field; turn it back on.
     /// False when a tap is gone for good and both should be made anew.
     pub fn keep_alive(&self) -> bool {
@@ -97,6 +102,11 @@ pub fn key_is_down(keycode: u16) -> bool {
     CGEventSource::key_state(CGEventSourceStateID::HIDSystemState, keycode)
 }
 
+/// Events from the keyboard itself, not posted by a program (those often carry no modifier flags).
+fn from_keyboard(ev: &CGEvent) -> bool {
+    CGEvent::integer_value_field(Some(ev), CGEventField::EventSourceUnixProcessID) == 0
+}
+
 fn reenable_if_disabled(ty: CGEventType) -> bool {
     if ty == CGEventType::TapDisabledByTimeout || ty == CGEventType::TapDisabledByUserInput {
         super::with_app(|app| app.taps_keep_alive());
@@ -113,7 +123,13 @@ unsafe extern "C-unwind" fn on_modifier(_proxy: CGEventTapProxy, ty: CGEventType
     let ev = unsafe { event.as_ref() };
     let keycode = CGEvent::integer_value_field(Some(ev), CGEventField::KeyboardEventKeycode) as u16;
     let flags = CGEvent::flags(Some(ev)).0;
-    super::with_app(|app| app.modifier_event(keycode, flags));
+    let real = from_keyboard(ev);
+    super::with_app(|app| {
+        if real {
+            app.check_still_held(keycode, flags);
+        }
+        app.modifier_event(keycode, flags);
+    });
     event.as_ptr()
 }
 
@@ -129,6 +145,13 @@ unsafe extern "C-unwind" fn on_key(_proxy: CGEventTapProxy, ty: CGEventType, eve
     let keycode = CGEvent::integer_value_field(Some(ev), CGEventField::KeyboardEventKeycode) as u16;
     let repeat = CGEvent::integer_value_field(Some(ev), CGEventField::KeyboardEventAutorepeat) != 0;
     let flags = CGEvent::flags(Some(ev)).0;
-    let swallow = super::with_app(|app| app.key_event(ty == CGEventType::KeyDown, keycode, flags, repeat)).unwrap_or(false);
+    let real = from_keyboard(ev);
+    let swallow = super::with_app(|app| {
+        if real {
+            app.check_still_held(keycode, flags);
+        }
+        app.key_event(ty == CGEventType::KeyDown, keycode, flags, repeat)
+    })
+    .unwrap_or(false);
     if swallow { ptr::null_mut() } else { event.as_ptr() }
 }
