@@ -248,7 +248,7 @@ impl App {
 
     fn make_engine(&mut self) {
         let threads = if self.cfg.threads > 0 { self.cfg.threads } else { performance_cores() };
-        match Engine::new(EngineConfig { model_dirs: self.model_dirs.clone(), threads, max_loaded: 2 }) {
+        match Engine::new(EngineConfig { model_dirs: self.model_dirs.clone(), threads, max_loaded: 3 }) {
             Ok(e) if !e.installed().is_empty() => {
                 self.engine = Some(e);
                 self.engine_error = None;
@@ -875,6 +875,14 @@ impl App {
         match cmd {
             Cmd::None => {}
             Cmd::Language => self.change(|c| c.language = payload.to_string()),
+            Cmd::AutoLanguage => self.change(|c| {
+                let before = c.auto_languages.len();
+                c.auto_languages.retain(|l| !catalog::same_code(l, payload));
+                if c.auto_languages.len() == before {
+                    c.auto_languages.push(payload.to_string());
+                }
+                c.language = "auto".into();
+            }),
             Cmd::Hotkey => {
                 if let Ok(h) = Hotkey::parse(payload) {
                     self.change(|c| c.hotkey = h);
@@ -1017,6 +1025,10 @@ impl App {
         let mut items = Vec::new();
         if self.engine.as_ref().is_some_and(|e| e.has_lid()) && langs.len() > 1 {
             items.push(s.item("Detect Automatically", Cmd::Language, "auto", self.cfg.is_auto()));
+            let chosen = |code: &str| self.cfg.auto_languages.iter().any(|l| catalog::same_code(l, code));
+            let mut mine = vec![s.label("Tick only the ones you speak")];
+            mine.extend(langs.iter().map(|l| s.item(&l.name, Cmd::AutoLanguage, &l.code, chosen(&l.code))));
+            items.push(s.submenu("Languages I Speak", &mine));
             items.push(s.separator());
         }
         for l in &langs {

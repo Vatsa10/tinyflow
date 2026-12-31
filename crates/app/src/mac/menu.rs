@@ -17,6 +17,7 @@ use super::util::ns;
 pub enum Cmd {
     None = 0,
     Language,
+    AutoLanguage,
     AddPack,
     Hotkey,
     RecordHotkey,
@@ -45,8 +46,8 @@ pub enum Cmd {
 }
 
 impl Cmd {
-    const ALL: [Cmd; 27] = [
-        Cmd::None, Cmd::Language, Cmd::AddPack, Cmd::Hotkey, Cmd::RecordHotkey, Cmd::KeepMicReady, Cmd::ClickBeforeInsert, Cmd::ModeHold, Cmd::ModeToggle, Cmd::InsertPaste, Cmd::InsertType, Cmd::InsertCopy, Cmd::Fillers,
+    const ALL: [Cmd; 28] = [
+        Cmd::None, Cmd::Language, Cmd::AutoLanguage, Cmd::AddPack, Cmd::Hotkey, Cmd::RecordHotkey, Cmd::KeepMicReady, Cmd::ClickBeforeInsert, Cmd::ModeHold, Cmd::ModeToggle, Cmd::InsertPaste, Cmd::InsertType, Cmd::InsertCopy, Cmd::Fillers,
         Cmd::VoiceCommands, Cmd::TrailingSpace, Cmd::RestoreClipboard, Cmd::Sounds, Cmd::KeepHistory, Cmd::LaunchAtLogin, Cmd::CopyHistory, Cmd::PasteLast, Cmd::ClearHistory,
         Cmd::OpenConfig, Cmd::OpenModels, Cmd::GrantAccessibility, Cmd::GrantMicrophone, Cmd::Quit,
     ];
