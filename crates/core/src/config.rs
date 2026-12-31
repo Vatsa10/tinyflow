@@ -58,6 +58,7 @@ pub struct Config {
     pub restore_clipboard: bool,
     pub trailing_space: bool,
     pub remove_fillers: bool,
+    pub format_numbers: bool,
     pub voice_commands: bool,
     pub ellipsis: Ellipsis,
     pub overlay_screen: OverlayScreen,
@@ -91,6 +92,7 @@ impl Default for Config {
             restore_clipboard: true,
             trailing_space: true,
             remove_fillers: true,
+            format_numbers: true,
             voice_commands: false,
             ellipsis: Ellipsis::default(),
             overlay_screen: OverlayScreen::default(),
@@ -143,6 +145,7 @@ impl Config {
     pub fn text_options(&self) -> TextOptions {
         TextOptions {
             remove_fillers: self.remove_fillers,
+            format_numbers: self.format_numbers,
             voice_commands: self.voice_commands,
             replacements: self.replacements.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             trailing_space: self.trailing_space,

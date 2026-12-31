@@ -20,6 +20,8 @@ pub enum Ellipsis {
 pub struct TextOptions {
     pub remove_fillers: bool,
     pub voice_commands: bool,
+    /// English numbers, money and times in one written form ([`crate::numbers`]).
+    pub format_numbers: bool,
     /// (spoken phrase, replacement); matched case-insensitively on word boundaries.
     pub replacements: Vec<(String, String)>,
     pub trailing_space: bool,
@@ -53,6 +55,16 @@ pub fn postprocess(raw: &str, lang: &str, o: &TextOptions) -> String {
     if english && (o.remove_fillers || o.voice_commands) {
         t = rewrite_tokens(&t, o.remove_fillers, o.voice_commands);
     }
+    let each_line = |t: &str, f: fn(&str) -> String| t.split('\n').map(f).collect::<Vec<_>>().join("\n");
+    if english && o.remove_fillers {
+        t = each_line(&t, drop_repeats);
+    }
+    if english && o.format_numbers {
+        t = each_line(&t, crate::numbers::format_line);
+    }
+    if english && o.remove_fillers {
+        t = each_line(&t, drop_corrected);
+    }
     if !o.replacements.is_empty() {
         t = replace_phrases(&t, &o.replacements);
     }
@@ -70,7 +82,7 @@ fn is_end(c: char) -> bool {
 }
 
 /// Leading punctuation, the word itself, trailing punctuation.
-fn split_token(t: &str) -> (&str, &str, &str) {
+pub(crate) fn split_token(t: &str) -> (&str, &str, &str) {
     let core_start = t.char_indices().find(|(_, c)| c.is_alphanumeric()).map_or(t.len(), |(i, _)| i);
     let core_end = t.char_indices().rev().find(|(_, c)| c.is_alphanumeric()).map_or(core_start, |(i, c)| i + c.len_utf8());
     (&t[..core_start], &t[core_start..core_end.max(core_start)], &t[core_end.max(core_start)..])
@@ -205,6 +217,95 @@ fn rewrite_tokens(text: &str, fillers: bool, commands: bool) -> String {
     s
 }
 
+/// Words that are said twice only by a slip. Not here: "had had", "that that", "is is", "very very".
+const STUTTER: &[&str] = &["i", "the", "a", "an", "to", "and", "we", "you", "he", "she", "it", "they", "of", "for", "with", "my", "our", "but", "if", "this", "at"];
+
+/// "I I want to go to the the store", "We should, we should probably leave" -> said once.
+fn drop_repeats(line: &str) -> String {
+    let toks: Vec<&str> = line.split(' ').filter(|t| !t.is_empty()).collect();
+    let core = |t: &str| split_token(t).1.to_lowercase();
+    let mut out: Vec<String> = Vec::with_capacity(toks.len());
+    let mut i = 0;
+    while i < toks.len() {
+        let again = STUTTER.contains(&core(toks[i]).as_str()).then(|| (1..=4).rev().find(|&n| {
+            // the second time the sentence goes on; "I know, I know." is meant
+            i + 2 * n < toks.len()
+                && (0..n).all(|k| core(toks[i + k]) == core(toks[i + n + k]) && split_token(toks[i + n + k]).2.is_empty())
+                && (0..n - 1).all(|k| split_token(toks[i + k]).2.is_empty())
+                && matches!(split_token(toks[i + n - 1]).2, "" | ",")
+        })).flatten();
+        match again {
+            Some(n) => {
+                // the first one's capital
+                out.push(toks[i].trim_end_matches(',').to_string());
+                out.extend(toks[i + n + 1..i + 2 * n].iter().map(|t| t.to_string()));
+                i += 2 * n;
+                // said three times
+                while i + n < toks.len() && (0..n).all(|k| toks[i + k].to_lowercase() == toks[i + k - n].to_lowercase()) {
+                    i += n;
+                }
+            }
+            None => {
+                out.push(toks[i].to_string());
+                i += 1;
+            }
+        }
+    }
+    out.join(" ")
+}
+
+/// What a speaker says between a slip and the right word; true: also after a full stop.
+const CORRECTIONS: &[(&[&str], bool)] = &[
+    (&["no", "sorry"], true),
+    (&["sorry"], true),
+    (&["no", "wait"], true),
+    (&["make", "that"], true),
+    (&["no", "i", "mean"], false),
+    (&["i", "mean"], false),
+    (&["no", "actually"], false),
+    (&["actually"], false),
+    (&["no"], false),
+];
+
+/// The kind of thing a word names, for the few kinds where one can replace another with no doubt about how much of the
+/// sentence is taken back.
+fn kind(t: &str) -> Option<u8> {
+    const DAYS: [&str; 9] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "today", "tomorrow"];
+    let (_, core, _) = split_token(t);
+    let w = core.to_lowercase();
+    if core.starts_with(|c: char| c.is_ascii_digit()) || matches!(w.as_str(), "two" | "three" | "four" | "five" | "six" | "seven" | "eight" | "nine") {
+        return Some(0);
+    }
+    if DAYS.contains(&w.as_str()) {
+        return Some(1);
+    }
+    (crate::numbers::is_month(&w) && core.starts_with(char::is_uppercase)).then_some(2)
+}
+
+/// "at five, no sorry, six" -> "at six"; "on Monday, I mean, Tuesday" -> "on Tuesday". Anything less certain stays.
+fn drop_corrected(line: &str) -> String {
+    let mut toks: Vec<&str> = line.split(' ').filter(|t| !t.is_empty()).collect();
+    let mut i = 0;
+    while i < toks.len() {
+        let Some(what) = kind(toks[i]) else {
+            i += 1;
+            continue;
+        };
+        let end = i + 1 + (split_token(toks[i]).2.is_empty() && toks.get(i + 1).is_some_and(|t| matches!(split_token(t).1, "AM" | "PM"))) as usize;
+        let stop = split_token(toks[end - 1]).2;
+        let right = CORRECTIONS.iter().find_map(|(said, after_stop)| {
+            let at = end + said.len();
+            let fits = said.iter().enumerate().all(|(k, w)| toks.get(end + k).is_some_and(|t| split_token(t).1.to_lowercase() == *w && matches!(split_token(t).2, "" | ",")));
+            (fits && (matches!(stop, "" | ",") || stop == "." && *after_stop) && toks.get(at).and_then(|t| kind(t)) == Some(what)).then_some(at)
+        });
+        match right {
+            Some(at) => drop(toks.drain(i..at)), // and look again: it may be corrected twice
+            None => i += 1,
+        }
+    }
+    toks.join(" ")
+}
+
 fn lower1(c: char) -> char {
     c.to_lowercase().next().unwrap_or(c)
 }
@@ -270,7 +371,7 @@ mod tests {
         Word { text: t.into(), start: 0.0, end: 0.0, join: true }
     }
     fn opts() -> TextOptions {
-        TextOptions { remove_fillers: true, voice_commands: true, replacements: vec![], trailing_space: false, ellipsis: Ellipsis::Strip }
+        TextOptions { remove_fillers: true, voice_commands: true, format_numbers: true, replacements: vec![], trailing_space: false, ellipsis: Ellipsis::Strip }
     }
 
     #[test]
@@ -295,6 +396,38 @@ mod tests {
         assert_eq!(postprocess("The umbrella is uhh-mazing.", "en", &o), "The umbrella is uhh-mazing.");
         let off = TextOptions { remove_fillers: false, ..opts() };
         assert_eq!(postprocess("Um, okay.", "en", &off), "Um, okay.");
+    }
+
+    #[test]
+    fn repeats() {
+        let o = opts();
+        let f = |t: &str| postprocess(t, "en", &o);
+        assert_eq!(f("I I want to go to the the store."), "I want to go to the store.");
+        assert_eq!(f("We should, we should probably leave now."), "We should probably leave now.");
+        assert_eq!(f("I, uh, I think the the the plan works."), "I think the plan works.");
+        for s in ["He had had enough of that that day.", "It was very, very good.", "I know, I know.", "What it is is a bug.", "Bye bye."] {
+            assert_eq!(f(s), s);
+        }
+    }
+
+    #[test]
+    fn corrections() {
+        let o = opts();
+        let f = |t: &str| postprocess(t, "en", &o);
+        assert_eq!(f("Let us meet at five, no sorry, six."), "Let us meet at six.");
+        assert_eq!(f("Let us meet at five. No, sorry, six"), "Let us meet at six");
+        assert_eq!(f("Coffee at 2 actually 3."), "Coffee at 3.");
+        assert_eq!(f("Come on Monday, I mean, Tuesday, no, Wednesday."), "Come on Wednesday.");
+        assert_eq!(f("at 3.30pm, sorry, 4.30pm"), "at 4:30 PM");
+        for s in ["I actually enjoyed the movie.", "Is it five? No, six.", "I have five, sorry.", "Send it to John, I mean, Peter.", "We sold five. Actually, six came back."] {
+            assert_eq!(f(s), s);
+        }
+    }
+
+    #[test]
+    fn numbers_only_in_english_and_only_when_asked() {
+        assert_eq!(postprocess("It costs 300 $.", "de", &opts()), "It costs 300 $.");
+        assert_eq!(postprocess("It costs 300 $.", "en", &TextOptions { format_numbers: false, ..opts() }), "It costs 300 $.");
     }
 
     #[test]
