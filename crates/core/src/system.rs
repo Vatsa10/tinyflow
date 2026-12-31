@@ -12,18 +12,25 @@ pub fn download(url: &str, dest: &Path) -> Result<(), String> {
     if let Some(d) = dest.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
-    let out = Command::new("curl")
-        .args(["--fail", "--location", "--silent", "--show-error", "--retry", "2", "--connect-timeout", "20", "--output"])
-        .arg(dest)
-        .arg(url)
-        .output()
-        .map_err(|e| format!("could not run curl: {e}"))?;
-    if out.status.success() {
-        Ok(())
-    } else {
+    let mut error = String::new();
+    // not curl's own --retry: with it, the curl of some macOS versions exits with 0 when the download failed
+    for attempt in 0..3 {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+        let out = Command::new("curl")
+            .args(["--fail", "--location", "--silent", "--show-error", "--connect-timeout", "20", "--output"])
+            .arg(dest)
+            .arg(url)
+            .output()
+            .map_err(|e| format!("could not run curl: {e}"))?;
+        if out.status.success() {
+            return Ok(());
+        }
         let _ = std::fs::remove_file(dest);
-        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        error = String::from_utf8_lossy(&out.stderr).trim().to_string();
     }
+    Err(error)
 }
 
 /// Downloads one file of the model repository (`<stem>.<ext>.gz`) and unpacks it into `models_dir`.
