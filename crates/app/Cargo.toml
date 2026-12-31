@@ -1,0 +1,34 @@
+[package]
+name = "tinyflow"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "tinyflow"
+path = "src/main.rs"
+
+[dependencies]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tinyflow-core = { path = "../core" }
+objc2 = "0.6"
+block2 = "0.6"
+dispatch2 = "0.3"
+# Only the parts of each framework the app uses, so it links (and loads) nothing else.
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std", "block2", "NSArray", "NSBundle", "NSData", "NSEnumerator", "NSGeometry", "NSObject", "NSRunLoop", "NSString", "NSTimer", "NSURL", "NSDate", "NSObjCRuntime",
+    "objc2-core-foundation",
+] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std", "block2", "objc2-core-foundation", "objc2-core-graphics",
+    "NSAlert", "NSAppearance", "NSApplication", "NSBezierPath", "NSBox", "NSButton", "NSCell", "NSColor", "NSControl", "NSEvent", "NSFont", "NSFontDescriptor", "NSGraphics",
+    "NSImage", "NSImageCell", "NSImageView", "NSMenu", "NSMenuItem", "NSPanel", "NSParagraphStyle", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSRunningApplication",
+    "NSScreen", "NSSound", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSText", "NSTextField", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace",
+    "NSAccessibility", "NSUserInterfaceItemIdentification", "NSAccessibilityProtocols",
+] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFBase", "CFData", "CFDictionary", "CFMachPort", "CFNumber", "CFRunLoop", "CFString", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColorSpace", "CGDataProvider", "CGEvent", "CGEventSource", "CGEventTypes", "CGImage", "CGRemoteOperation", "objc2"] }
+objc2-audio-toolbox = { version = "0.3", default-features = false, features = ["std", "AudioQueue", "objc2-core-audio-types", "objc2-core-foundation"] }
+objc2-core-audio-types = { version = "0.3", default-features = false, features = ["std", "CoreAudioBaseTypes"] }
+objc2-application-services = { version = "0.3", default-features = false, features = ["std", "HIServices", "AXUIElement"] }
