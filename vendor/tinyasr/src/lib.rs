@@ -231,6 +231,19 @@ impl Models {
         self.asr.langs.iter().map(|l| l.code.as_str()).collect()
     }
 
+    /// What the recognizer writes in `lang` for a short stretch of 16 kHz audio, and how sure it is: the mean log
+    /// probability of the tokens of a greedy full-context pass (None when it writes nothing). Added for TinyFlow, to
+    /// compare recognizers on the same audio.
+    pub fn try_lang(&self, audio: &[f32], lang: &str) -> Result<(String, Option<f32>), String> {
+        let lang = self.one_lang(lang)?;
+        let mut x = audio.to_vec();
+        x.resize(x.len() + session::TAIL, 0.0);
+        let toks = self.with_threads(|| self.asr.full(&x, lang, 1, true, None));
+        let text: Vec<String> = text::words(&self.asr.pieces, &toks, 0.0).into_iter().map(|w| w.w).collect();
+        let sure = (!text.is_empty()).then(|| toks.iter().map(|t| t.logp).sum::<f32>() / toks.len() as f32);
+        Ok((text.join(" "), sure))
+    }
+
     /// See [`one_lang`].
     fn one_lang(&self, lang: &str) -> Result<usize, String> {
         one_lang(&self.langs(), lang)
