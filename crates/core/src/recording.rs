@@ -109,7 +109,8 @@ impl ReleaseTail {
         (f != f32::MAX).then_some(f)
     }
 
-    fn is_quiet(&self, rms: f32) -> bool {
+    /// Whether nobody is speaking at this level.
+    pub fn is_quiet(&self, rms: f32) -> bool {
         // within 12 dB of the room's floor, or below -48 dBFS outright
         rms < (self.floor().unwrap_or(0.0) * 4.0).max(0.004)
     }
@@ -140,7 +141,11 @@ impl ReleaseTail {
     }
 }
 
-/// Notices a key release that no event reported, from polls of whether the key is physically down.
+/// After the keyboard events were interrupted during a hold, this much silence ends the recording (s).
+pub const GAP_QUIET: f64 = 3.0;
+
+/// Notices a key release that no event reported: from polls of whether the key is physically down, or, where those
+/// are blind, from silence after an interruption of the keyboard events (the only time a release can be missed).
 ///
 /// The system's answer cannot be taken at face value: for some keys and keyboards it is "up" even while the key is
 /// held. So "up" counts only once the same press has also been seen as down; otherwise the poll is blind and
@@ -149,6 +154,8 @@ impl ReleaseTail {
 pub struct ReleaseWatch {
     seen_down: bool,
     up_polls: u8,
+    /// Once the keyboard events were interrupted: how long it has been quiet since (s).
+    quiet_since_gap: Option<f64>,
 }
 
 impl ReleaseWatch {
@@ -157,6 +164,18 @@ impl ReleaseWatch {
         self.seen_down |= is_down;
         self.up_polls = if is_down { 0 } else { self.up_polls.saturating_add(1) };
         self.seen_down && self.up_polls >= 2
+    }
+
+    /// The keyboard events were interrupted while the key was held: its release may have been among those lost.
+    pub fn interrupted(&mut self) {
+        self.quiet_since_gap.get_or_insert(0.0);
+    }
+
+    /// Call regularly during the hold. True when the release was probably missed: an interruption, then silence.
+    pub fn listen(&mut self, quiet: bool, dt: f64) -> bool {
+        let Some(t) = &mut self.quiet_since_gap else { return false };
+        *t = if quiet { *t + dt } else { 0.0 };
+        *t >= GAP_QUIET
     }
 }
 
@@ -170,6 +189,18 @@ mod tests {
         for _ in 0..300 {
             assert!(!w.poll(false), "the key was never seen down, so \"up\" means nothing");
         }
+    }
+
+    #[test]
+    fn silence_ends_a_hold_only_after_an_interruption() {
+        let mut w = ReleaseWatch::default();
+        assert!((0..100).all(|_| !w.listen(true, 1.0)), "a long pause while holding the key is fine");
+        w.interrupted();
+        assert!(!w.listen(true, 2.0));
+        assert!(!w.listen(false, 1.0), "still speaking: start counting again");
+        assert!(!w.listen(true, 2.0));
+        w.interrupted();
+        assert!(w.listen(true, 1.5), "a second interruption does not restart the count");
     }
 
     #[test]

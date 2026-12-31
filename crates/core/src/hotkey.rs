@@ -79,6 +79,19 @@ impl ModKey {
         }
     }
 
+    /// Whether an event with these flags allows for this key being held: false only when neither it nor its twin on
+    /// the other side is down.
+    pub fn may_be_held(self, flags: u64) -> bool {
+        let either_side = match self {
+            ModKey::RightOption | ModKey::LeftOption => FLAG_OPTION,
+            ModKey::RightCommand | ModKey::LeftCommand => FLAG_COMMAND,
+            ModKey::RightControl | ModKey::LeftControl => FLAG_CONTROL,
+            ModKey::RightShift | ModKey::LeftShift => FLAG_SHIFT,
+            ModKey::Fn => 0,
+        };
+        flags & (self.flag_mask() | either_side) != 0
+    }
+
     fn label(self) -> &'static str {
         match self {
             ModKey::RightOption => "Right Option (⌥)",
@@ -362,6 +375,16 @@ pub fn paste_key(translate: impl Fn(u16, bool) -> Option<char>) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flags_tell_when_a_modifier_cannot_be_held() {
+        let k = ModKey::RightOption;
+        assert!(k.may_be_held(FLAG_OPTION | 0x40));
+        assert!(k.may_be_held(FLAG_OPTION), "no side given: it may be this one");
+        assert!(!k.may_be_held(0x100));
+        assert!(!k.may_be_held(FLAG_SHIFT | 0x02));
+        assert!(ModKey::Fn.may_be_held(0x80_0000) && !ModKey::Fn.may_be_held(FLAG_OPTION));
+    }
 
     const CMD: u64 = FLAG_COMMAND;
     const CTRL: u64 = FLAG_CONTROL;
