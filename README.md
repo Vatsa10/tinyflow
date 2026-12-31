@@ -8,8 +8,8 @@ tinylid (spoken-language detection) and [tlottie](https://github.com/dkaraush/tl
   English/Spanish/Italian/Portuguese model inside. No Python, no server, no account, no network use while dictating.
 - **Light.** About 105 MiB of memory with one language pack loaded (measured on the engine, see Testing). The
   microphone is open only while you dictate.
-- **Live.** Words appear in the overlay as you speak; the final text comes from a second, full-context pass and
-  has punctuation and capitals.
+- **Live.** Speech is recognized while you talk, so the text is ready when you let go. A small overlay shows only
+  your voice level. The final text comes from a second, full-context pass and has punctuation and capitals.
 - **75 languages**, in 38 packs of about 30 to 38 MB. Add any of them from the menu. The spoken language is detected
   automatically among the ones installed.
 
@@ -95,7 +95,6 @@ next dictation; a file with a mistake is reported in the menu and the previous s
   "keep_mic_ready": false,
   "restore_clipboard": true,
   "trailing_space": true,
-  "live_preview": true,
   "overlay_screen": "focus",
   "max_seconds": 600
 }
@@ -132,7 +131,7 @@ crates/core   everything between microphone samples and the text to insert; no p
   hotkey      the shortcut: presets, recorded combinations, the ⌘V key for the keyboard layout in use
   trigger     what pressing it does, as a state machine over key events and time
   recording   pre-roll, and when a recording ends after the key is released
-  anim        the overlay's Lottie animations (tlottie), spring and easing
+  anim        the overlay's Lottie animations (tlottie) and easing
   store, catalog, config, history, system
 crates/app    the macOS shell (Rust, AppKit through objc2)
   hotkey      two event taps: modifiers are only listened to; keys are filtered for Esc and the shortcut
@@ -144,7 +143,7 @@ crates/cli    the same engine on WAV files, for testing anywhere
 ```
 
 A dictation: key down starts an Audio Queue and an engine session at once. Audio goes to the session in 40 ms
-pieces; its streaming pass gives the words shown live, and it re-decodes each sentence with full context at pauses.
+pieces; its streaming pass follows along, and it re-decodes each sentence with full context at pauses.
 With auto-detect, recognition starts in the language used last; tinylid listens after 1, 2, 5, 10 and 20 s of
 speech and, when it is sure of another language, the recording so far is replayed into a session for that one.
 After key-up the recording goes on until the voice has stopped (0.12 s of quiet, judged against the room's own
@@ -163,10 +162,8 @@ applied to a native surface:
 
 - **No entrance animation.** The overlay is summoned by a key, many times a day; it is there on key-down.
 - **The bars are feedback, not decoration.** Their height is the microphone level, 1:1 and continuous.
-- **The width follows the text on a critically damped spring** (response 0.3 s, no overshoot), stepped from its
-  current value and velocity, so text arriving mid-motion never makes it jump.
 - **It leaves with a 140 ms fade** on the strong ease-out curve `cubic-bezier(0.23, 1, 0.32, 1)`.
-- **Reduce Motion** removes the spring, the fade and the idle shimmer; **Increase Contrast** strengthens the edge.
+- **Reduce Motion** removes the fade and the idle shimmer; **Increase Contrast** strengthens the edge.
 
 ## Compared with Hex
 
@@ -178,7 +175,7 @@ to compare and to learn from it.
 | Speech model | tinyasr, ~31 MB per pack, bundled | Parakeet 0.6B (731 MB) by default; Whisper, Qwen3-ASR and others up to 2.4 GB; downloaded on first run |
 | English accuracy | Good, not the best: tinyasr reports 7.8 % WER on FLEURS | Better: large models (Hex reports 1.6 % WER for its default on its own benchmark) |
 | Languages | 75, auto-detected by a separate 4 MB model | By model; auto-detect through Whisper |
-| Live words while speaking | Yes | Experimental (Labs) |
+| Live words while speaking | No | Experimental (Labs) |
 | App | ~45 MB, AppKit, 7 system frameworks | Custom GPU interface; its own notes put the GPU device near 150 MB |
 | Microphone | Opened on key-down; optionally kept open with a 450 ms pre-roll | Kept open by default, with a 450 ms pre-roll |
 | macOS | 11+, Apple silicon and Intel | 15+, Apple silicon |
@@ -198,8 +195,8 @@ Taken from how Hex does things (ideas, not code), where it makes dictation bette
   something else was copied.
 - ⌘V follows the keyboard layout (Dvorak, "Dvorak - QWERTY ⌘", non-Latin layouts).
 - The recording ends when the voice does, not a fixed time after key-up.
-- A key release the taps missed is noticed and made up for, on keyboards that report which keys are held. On
-  others, press and release the key again to end the recording.
+- A key release the taps missed is noticed and made up for: from the key's state where macOS reports it, from the
+  next key pressed, or from 3 s of silence after the key events were interrupted.
 - An optional always-ready microphone with pre-roll (Hex's default; here a choice, because it keeps the macOS
   microphone indicator lit).
 - The overlay can open on the pointer's display (`overlay_screen`).
